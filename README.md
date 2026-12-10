@@ -52,7 +52,7 @@ Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (texto
 - **Botão de destaque para conversão:** o WhatsApp aparece primeiro, em verde e dourado, para chamar mais atenção que os outros.
 - **Estado "Em breve" automático:** um item com `url` vazia aparece desabilitado, com o selo *Em breve*. Assim o cardápio pode ser anunciado antes de o PDF ficar pronto.
 - **Compartilhar a página:** o botão no canto superior direito usa a **Web Share API** nativa (menu de compartilhar do celular). Quando ela não está disponível, o link é **copiado para a área de transferência** e aparece um aviso na tela.
-- **Design responsivo e mobile-first:** largura máxima de `max-w-md`, áreas de toque grandes e foco visível para navegação por teclado.
+- **Design responsivo e mobile-first:** no celular a coluna ocupa até `max-w-md`; no computador tudo cresce (`max-w-2xl`, avatar, títulos e botões maiores). Áreas de toque grandes e foco visível para navegação por teclado.
 - **Animações suaves:** entrada em `fadeInUp` com atraso escalonado. A animação é desativada para quem usa `prefers-reduced-motion`.
 - **Prévia ao compartilhar:** meta tags Open Graph e `theme-color` verde institucional.
 - **Sem build step:** Tailwind CSS e Lucide carregam via CDN. Basta abrir o `index.html`.
@@ -67,6 +67,10 @@ Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (texto
 ├── script.js           # Array linksData, renderização dos botões, compartilhamento
 ├── logo.jpeg           # Avatar circular (recorte quadrado da arte da unidade Hauer)
 ├── hauer cleia.jpeg    # Arte original da marca (fonte do logo)
+├── favicon.ico         # Favicon (16/32/48 px) com o ícone do bolo
+├── favicon-32x32.png   # Favicon PNG para navegadores modernos
+├── icon-192.png        # Ícone para Android / atalho na tela inicial
+├── apple-touch-icon.png # Ícone para iPhone/iPad (180×180)
 └── README.md
 ```
 
