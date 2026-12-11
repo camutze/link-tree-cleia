@@ -40,6 +40,8 @@ Permitir que somente uma conta Google autorizada acesse o painel. No primeiro lo
 - A validação visual no navegador local não foi possível porque `127.0.0.1:8787` recusou conexão (servidor local não estava rodando). Na primeira visita à produção, o endpoint de configuração retornou 503 porque faltavam as variáveis do Worker; depois de configurá-las, o endpoint passou a retornar 200 e o login foi validado.
 - A primeira tentativa de login logo após criar o cliente OAuth informou que a origem ainda não estava autorizada. Após recarregar a página, o login foi concluído com sucesso.
 
+- Um deploy feito após configurar as variáveis pelo painel apagou `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` (o `wrangler deploy` usa apenas `[vars]` do `wrangler.toml`), e o painel passou a mostrar “O login Google ainda não foi configurado”. As duas variáveis foram movidas para o `wrangler.toml` e o Worker foi republicado; `/api/auth/google/config` voltou a responder 200.
+
 ## Próximos passos
 
 1. Acessar `https://cleia.camutze.com/pages/admin` e criar a primeira loja; a lista pública em `/` está vazia até haver uma loja cadastrada.

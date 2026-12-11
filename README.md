@@ -33,7 +33,7 @@ Categorias e produtos são cadastrados manualmente pelo painel. Todo produto pre
 O painel não tem login por senha: somente uma Conta Google verificada e previamente autorizada pode entrar. O primeiro login dessa conta grava o identificador imutável `sub` em `admin_google_account`; qualquer outra conta é recusada, mesmo que tente usar o endereço de e-mail autorizado. A sessão do painel dura 12 horas.
 
 1. No Google Cloud Console, crie um OAuth Client ID do tipo **Web application** e adicione as origens do painel em **Authorized JavaScript origins** (por exemplo, `https://cleia.camutze.com`; acrescente `http://127.0.0.1:8787` para desenvolvimento local).
-2. No Cloudflare, configure `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` como variáveis do Worker. `ADMIN_GOOGLE_EMAIL` deve ser o e-mail exato da única conta autorizada.
+2. Configure `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` em `[vars]` no `wrangler.toml` e publique. Não use apenas o painel da Cloudflare: o próximo `wrangler deploy` apagaria as variáveis. `ADMIN_GOOGLE_EMAIL` deve ser o e-mail exato da única conta autorizada.
 3. Configure `SESSION_SECRET` como secret forte de pelo menos 32 caracteres:
 
    ```bash

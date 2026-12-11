@@ -44,7 +44,7 @@ npm run deploy:worker
 
 `npm run db:migrate:remote` aplica migrations remotas. Só execute se houver uma nova migration pendente e depois de confirmar a conta, o banco alvo e o impacto; não repita migrations antigas como parte de um deploy comum. Testes usam `node --test`.
 
-`SESSION_SECRET` deve ser configurado como secret forte do Worker; `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` são variáveis normais. Nunca inclua secrets em commits ou documentação. O Worker valida assinaturas Google com as chaves públicas oficiais e vincula um único `sub` ao D1. A Conta Google gerencia a recuperação de acesso; não há senha local ou envio de e-mail de redefinição. A biblioteca `fflate` é usada pelo Worker para processar ZIPs em streaming.
+`SESSION_SECRET` deve ser configurado como secret forte do Worker; `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` são variáveis normais e ficam em `[vars]` no `wrangler.toml`. Não as configure só pelo painel da Cloudflare: `wrangler deploy` substitui as variáveis do Worker pelas do arquivo e o login passa a responder 503 ("O login Google ainda não foi configurado"), como ocorreu em 2026-12-11. Nunca inclua secrets em commits ou documentação. O Worker valida assinaturas Google com as chaves públicas oficiais e vincula um único `sub` ao D1. A Conta Google gerencia a recuperação de acesso; não há senha local ou envio de e-mail de redefinição. A biblioteca `fflate` é usada pelo Worker para processar ZIPs em streaming.
 
 Antes de concluir alterações, valide os testes relevantes, revise `git diff`/`git status` e, se publicou, confira a URL de produção. Um backup ZIP contém dados de lojas, categorias, produtos e configurações, além das imagens do R2; importar substitui os dados cobertos pelo backup.
 
