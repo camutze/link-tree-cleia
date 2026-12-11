@@ -27,9 +27,9 @@ Categorias e produtos são cadastrados manualmente pelo painel. Todo produto pre
 
 ## Cloudflare
 
-O Worker `link-tree-cleia` serve o site e a API; o deploy acompanha `main`. D1 guarda o catálogo e as lojas, e R2 guarda as fotos. A migration `0005` remove as lojas Hauer e Água Verde que existiam como dados iniciais. Os segredos `ADMIN_USERNAME`, `ADMIN_PASSWORD` e `SESSION_SECRET` devem existir nas configurações secretas do Worker; não os salve neste repositório.
+O Worker `link-tree-cleia` serve o site e a API; D1 guarda o catálogo e as lojas, e R2 guarda as fotos. O push para `main` não publica automaticamente o Worker: após validar as mudanças, publique com `npm run deploy:worker`. A migration `0005` remove as lojas Hauer e Água Verde que existiam como dados iniciais. Os segredos `ADMIN_USERNAME`, `ADMIN_PASSWORD` e `SESSION_SECRET` devem existir nas configurações secretas do Worker; não os salve neste repositório.
 
-Antes de publicar as mudanças do Worker, aplique as migrations no D1 remoto:
+Quando houver migrations novas, aplique-as ao D1 remoto antes de publicar:
 
 ```bash
 npm run db:migrate:remote
