@@ -9,9 +9,10 @@ Permitir que somente uma conta Google autorizada acesse o painel. No primeiro lo
 - Implementação local concluída; `npm test` passou (27 testes) e `npm run deploy:worker -- --dry-run` compilou sem publicar.
 - Migration `0008_single_google_admin.sql` aplicada ao D1 remoto. A tabela `admin_google_account` existe e está vazia; migrations 0001–0008 estão aplicadas.
 - A limpeza de produção autorizada anteriormente foi concluída sem backup: lojas, catálogo e a única imagem de produto foram removidos. Os secrets administrativos existentes foram preservados.
-- O código de login Google e este handoff foram enviados para `main` no commit `5a85675`. O Worker de produção continua na versão anterior até o deploy.
-- O Client ID Google e o e-mail único autorizado ainda não estão configurados como variáveis do Worker. Sem eles, o novo Worker não habilita o botão de login.
-- `SESSION_SECRET` precisa permanecer configurado. `ADMIN_PASSWORD` e `ADMIN_USERNAME` existem no ambiente antigo, mas não são usados pelo novo código; remova-os depois que o novo Worker estiver publicado.
+- O código de login Google foi enviado para `main` no commit `5a85675`; este handoff foi atualizado no commit `58bb253`.
+- O Worker remoto está na versão `d2dcb197-0582-4577-a4d4-5e483792d350` e já serve a nova tela Google. `/api/auth/google/config` retorna 503 porque `GOOGLE_CLIENT_ID` e/ou `ADMIN_GOOGLE_EMAIL` ainda não estão configurados.
+- Nenhuma conta Google está vinculada; o login só ficará utilizável após configurar as duas variáveis do Worker.
+- `SESSION_SECRET` precisa permanecer configurado. `ADMIN_PASSWORD` e `ADMIN_USERNAME` ainda existem no ambiente, mas não são usados pelo novo código; remova-os após configurar e testar o login Google.
 
 ## Arquivos envolvidos
 
@@ -35,13 +36,13 @@ Permitir que somente uma conta Google autorizada acesse o painel. No primeiro lo
 
 - A primeira abordagem tentou usar Gmail API para enviar e-mails, porque o pedido inicial era recuperação de senha por e-mail. A decisão foi esclarecida depois: o Google deve ser o método exclusivo de login administrativo. A implementação de envio foi descartada; nenhuma senha de app ou credencial Gmail foi usada pelo código.
 - No primeiro teste da remoção do login antigo, `/api/auth/login` respondeu 200 porque uma rota desconhecida caía no binding de arquivos estáticos. O Worker agora devolve 404 JSON para rotas `/api/` não reconhecidas; os testes passaram depois da correção.
-- A validação visual no navegador local não foi possível porque `127.0.0.1:8787` recusou conexão (servidor local não estava rodando). A interface foi verificada por teste automatizado, mas ainda precisa de validação visual após configurar o Google.
+- A validação visual no navegador local não foi possível porque `127.0.0.1:8787` recusou conexão (servidor local não estava rodando). A tela publicada foi conferida no navegador: ela mostra “Entrar com Google”, mas a integração de login ainda não pode ser testada porque falta configurar as variáveis.
 
 ## Próximos passos
 
 1. Criar no Google Cloud Console um OAuth Client ID do tipo **Web application** e incluir as origens JavaScript usadas pelo painel, especialmente `https://cleia.camutze.com` e, para desenvolvimento local, `http://127.0.0.1:8787`.
 2. No Cloudflare, configurar `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` como variáveis do Worker. Não enviar credenciais privadas pelo chat. Manter `SESSION_SECRET` como secret forte.
 3. A migration 0008 já está aplicada; não reaplicá-la.
-4. Publicar com `npm run deploy:worker` somente depois de configurar as duas variáveis e validar o botão de login. Confirmar que o D1 registra exatamente uma conta após o primeiro login e que outra conta é recusada.
-5. Depois do deploy, remover os secrets antigos `ADMIN_PASSWORD` e `ADMIN_USERNAME`, que não são mais necessários.
-6. Se a conta Google vinculada for perdida, não apague o D1 inteiro: atualize `ADMIN_GOOGLE_EMAIL`, execute `DELETE FROM admin_google_account;` no D1 remoto e faça login com a conta substituta. Isso preserva lojas e produtos; redeploy apenas se a alteração das variáveis não publicar uma nova versão do Worker.
+4. Verificar que `/api/auth/google/config` retorna 200 depois de salvar as variáveis. Se o Cloudflare não publicar a alteração automaticamente, executar `npm run deploy:worker`.
+5. Testar login com a conta autorizada e confirmar que o D1 grava uma linha; testar que outra conta é recusada. Depois, remover os secrets antigos `ADMIN_PASSWORD` e `ADMIN_USERNAME`.
+6. Se a conta Google vinculada for perdida, não apague o D1 inteiro: atualize `ADMIN_GOOGLE_EMAIL`, execute `DELETE FROM admin_google_account;` no D1 remoto e faça login com a conta substituta. Isso preserva lojas e produtos; publique novamente apenas se a alteração das variáveis não atualizar o Worker.

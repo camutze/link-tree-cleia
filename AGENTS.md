@@ -27,12 +27,12 @@ Leia este arquivo e o `README.md` antes de alterar o projeto. Responda ao usuár
 
 ## Estado da produção (última verificação: 2026-12-11)
 
-- Repositório: branch `main`; commit `5a85675` enviado para `origin/main`, incluindo o login Google e `handoff.md`.
+- Repositório: branch `main`; commit `58bb253` enviado para `origin/main`, incluindo o login Google e o handoff atualizado.
 - Worker `link-tree-cleia`, domínio `https://cleia.camutze.com` e endpoint alternativo `https://link-tree-cleia.camutze.workers.dev`.
 - D1 `la-bolaria-cardapio`, R2 `la-bolaria-cardapio`; confira IDs e bindings em `wrangler.toml`.
 - Migrations 0001–0008 aplicadas ao D1 remoto. `units`, `categories`, `products`, `admin_settings`, `login_attempts`, `admin_recovery_tokens`, `admin_credentials` e a nova `admin_google_account` estão vazias; a imagem de produto foi removida do R2. Não foi feito backup, conforme autorização.
 - Os secrets administrativos existentes foram preservados. `SESSION_SECRET` continua necessário; `ADMIN_PASSWORD` e `ADMIN_USERNAME` não serão usados pelo novo código. `admin_google_account` existe e ainda não tem conta vinculada.
-- O Worker remoto ainda não recebeu o novo login Google. Antes do deploy, configurar `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` nas variáveis do Worker no Cloudflare.
+- Worker remoto na versão `d2dcb197-0582-4577-a4d4-5e483792d350` já serve a nova tela Google. `/api/auth/google/config` retorna 503: `GOOGLE_CLIENT_ID` e/ou `ADMIN_GOOGLE_EMAIL` ainda não estão configurados. Não há conta vinculada; configure as duas variáveis para habilitar o login.
 
 ## Desenvolvimento e publicação
 
