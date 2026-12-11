@@ -1,5 +1,5 @@
 /**
- * La Bolaria · Cardápio compartilhado entre Hauer e Água Verde
+ * La Bolaria · Cardápio compartilhado entre as lojas
  *
  * Os arrays `categorias` e `bolos` abaixo são o catálogo local de fallback.
  * O catálogo publicado é carregado da API e editado pelo painel administrativo.
@@ -147,17 +147,12 @@ let bolos = [
 /* Daqui para baixo não é preciso editar para manutenção do conteúdo. */
 /* ------------------------------------------------------------------ */
 
-const STORAGE_KEY = 'labolaria-hauer:sacola';
-const DEFAULT_UNITS = [
-  { id: 'hauer', nome: 'Hauer', whatsapp: '5541984525572' },
-  { id: 'agua-verde', nome: 'Água Verde', whatsapp: '' },
-];
-let unidades = DEFAULT_UNITS.map((unit) => ({ ...unit }));
-
 function requestedUnitId() {
-  const unitId = new URLSearchParams(window.location.search).get('unidade');
-  return ['hauer', 'agua-verde'].includes(unitId) ? unitId : 'hauer';
+  return new URLSearchParams(window.location.search).get('unidade') || '';
 }
+
+const STORAGE_KEY = `labolaria-${requestedUnitId() || 'sem-loja'}:sacola`;
+let unidades = [];
 
 /** Remove acentos e caixa ("Fubá" → "fuba"). */
 function normalize(text) {
@@ -254,11 +249,6 @@ bolos.forEach((b, i) => {
   b.seed = i * 13 + 5;
 });
 
-window.LABOLARIA_DEFAULT_MENU = {
-  categories: categorias.filter((category) => category.id !== 'todos').map((category) => ({ ...category })),
-  products: bolos.map((product) => ({ ...product, tags: [...(product.tags || [])], arte: { ...product.arte } })),
-};
-
 const state = {
   categoria: 'todos',
   busca: '',
@@ -285,7 +275,10 @@ function loadBag() {
     const valid = {};
     for (const [id, qtd] of Object.entries(raw)) {
       const bolo = bolos.find((b) => b.id === id);
-      if (bolo && bolo.disponivel !== false && Number.isInteger(qtd) && qtd > 0) valid[id] = Math.min(qtd, 99);
+      if (bolo && typeof bolo.preco === 'number' && Number.isFinite(bolo.preco) && bolo.preco >= 0
+        && bolo.disponivel !== false && Number.isInteger(qtd) && qtd > 0) {
+        valid[id] = Math.min(qtd, 99);
+      }
     }
     return valid;
   } catch {
@@ -549,6 +542,7 @@ function renderChips() {
 function filteredBolos() {
   const termo = normalize(state.busca);
   return bolos.filter((b) => {
+    if (typeof b.preco !== 'number' || !Number.isFinite(b.preco) || b.preco < 0) return false;
     if (state.categoria !== 'todos' && b.categoria !== state.categoria) return false;
     if (!termo) return true;
     const cat = categorias.find((c) => c.id === b.categoria);
@@ -606,9 +600,8 @@ function cardHtml(bolo, index) {
           ${bolo.descricao ? `<p class="mt-1.5 text-sm leading-relaxed text-bolaria-forest/70">${escapeHtml(bolo.descricao)}</p>` : ''}
         </div>
         <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span class="text-sm font-semibold text-bolaria-oliveDark">${bolo.preco == null ? 'Valor sob consulta' : formatCurrency(bolo.preco)}</span>
+          <span class="text-sm font-semibold text-bolaria-oliveDark">${formatCurrency(bolo.preco)}</span>
           <div class="flex flex-wrap items-center gap-2">
-            ${bolo.ifoodUrl ? `<a href="${escapeHtml(bolo.ifoodUrl)}" target="_blank" rel="noopener noreferrer" class="rounded-full border border-bolaria-olive px-3 py-2 text-xs font-semibold text-bolaria-olive transition hover:bg-bolaria-olive hover:text-white">Pedir no iFood</a>` : ''}
             <div data-action="${bolo.id}">${actionHtml(bolo)}</div>
           </div>
         </div>
@@ -657,7 +650,8 @@ function formatCurrency(value) {
 }
 
 function unidadeAtiva() {
-  return unidades.find((unit) => unit.id === state.unidadeId) || unidades[0];
+  return unidades.find((unit) => unit.id === state.unidadeId)
+    || { id: state.unidadeId, slug: '', nome: 'Loja não identificada', whatsapp: '' };
 }
 
 function formatPhone(number) {
@@ -675,6 +669,10 @@ function formatPhone(number) {
 function renderUnitDetails() {
   const unit = unidadeAtiva();
   const number = unit.whatsapp || '';
+  const homeLink = $('#unit-home-link');
+  homeLink.href = unit.slug ? `../${encodeURIComponent(unit.slug)}` : '#';
+  homeLink.setAttribute('aria-disabled', String(!unit.slug));
+  homeLink.classList.toggle('pointer-events-none', !unit.slug);
   $('#unit-heading').textContent = `${unit.nome} · Curitiba`;
   document.querySelectorAll('[data-unit-name]').forEach((element) => {
     element.textContent = unit.nome;
@@ -711,36 +709,47 @@ function renderUnitDetails() {
 
 async function loadRemoteMenu() {
   const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
-  if (!apiUrl) return;
-
   const status = $('#menu-status');
+  if (!apiUrl) {
+    categorias = [{ id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' }];
+    bolos = [];
+    state.sacola = {};
+    saveBag();
+    status.textContent = 'Configure o cardápio para esta página. Produtos sem preço não são exibidos.';
+    status.classList.remove('hidden');
+    return;
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3000);
   try {
     const response = await fetch(`${apiUrl}/api/menu`, { signal: controller.signal });
     if (!response.ok) throw new Error(`O servidor respondeu ${response.status}.`);
     const menu = await response.json();
-    if (!Array.isArray(menu.categories) || !Array.isArray(menu.products)
-      || (!menu.categories.length && !menu.products.length)) {
-      status.textContent = 'O painel ainda não publicou o cardápio; exibindo o catálogo inicial.';
+    if (Array.isArray(menu.units)) unidades = menu.units;
+    if (!Array.isArray(menu.categories) || !Array.isArray(menu.products)) {
+      throw new Error('O servidor retornou um cardápio inválido.');
+    }
+    if (!menu.products.length) {
+      categorias = [
+        { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
+        ...menu.categories,
+      ];
+      bolos = [];
+      state.sacola = {};
+      saveBag();
+      status.textContent = 'O cardápio está sendo preparado. Nenhum produto sem preço será exibido.';
       status.classList.remove('hidden');
       return;
-    }
-    if (Array.isArray(menu.units) && menu.units.length) {
-      unidades = menu.units;
-      if (!unidades.some((unit) => unit.id === state.unidadeId)) {
-        state.unidadeId = 'hauer';
-        const url = new URL(window.location.href);
-        url.searchParams.set('unidade', 'hauer');
-        history.replaceState(null, '', url);
-      }
     }
 
     categorias = [
       { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
       ...menu.categories,
     ];
-    bolos = menu.products.map((product, index) => {
+    const pricedProducts = menu.products.filter((product) =>
+      typeof product.preco === 'number' && Number.isFinite(product.preco) && product.preco >= 0);
+    bolos = pricedProducts.map((product, index) => {
       const normalized = {
         ...product,
         arte: arteAutomatica({
@@ -757,9 +766,17 @@ async function loadRemoteMenu() {
       return normalized;
     });
     state.sacola = loadBag();
+    if (pricedProducts.length < menu.products.length) {
+      status.textContent = 'Produtos sem preço cadastrado não são exibidos no cardápio.';
+      status.classList.remove('hidden');
+    }
   } catch (error) {
     console.error('Não foi possível carregar o cardápio atualizado.', error);
-    status.textContent = 'Não foi possível carregar o cardápio atualizado. Exibindo o catálogo inicial.';
+    categorias = [{ id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' }];
+    bolos = [];
+    state.sacola = {};
+    saveBag();
+    status.textContent = 'Não foi possível carregar o cardápio. Produtos sem preço cadastrado não são exibidos.';
     status.classList.remove('hidden');
   } finally {
     clearTimeout(timeout);
@@ -812,7 +829,7 @@ function renderBag() {
             <div class="min-w-0 flex-1">
               <p class="line-clamp-2 font-serif font-semibold leading-tight text-bolaria-oliveDark">${escapeHtml(b.nome)}</p>
               <p class="mt-0.5 text-xs font-semibold" style="color:${cat?.cor}">${escapeHtml(cat?.nome || '')}</p>
-              <p class="mt-0.5 text-xs text-bolaria-forest/60">${b.preco == null ? 'Valor sob consulta' : `${formatCurrency(b.preco)} cada`}</p>
+              <p class="mt-0.5 text-xs text-bolaria-forest/60">${formatCurrency(b.preco)} cada</p>
             </div>
             <div class="flex items-center gap-1 rounded-full bg-bolaria-creamWarm p-1">
               <button type="button" data-dec="${id}" class="flex h-8 w-8 items-center justify-center rounded-full bg-white text-bolaria-oliveDark hover:bg-bolaria-oliveDark hover:text-white" aria-label="Diminuir ${escapeHtml(b.nome)}">
@@ -827,6 +844,12 @@ function renderBag() {
       })
       .join('');
   }
+  $('#bag-subtotal').textContent = formatCurrency(
+    Object.entries(state.sacola).reduce((sum, [id, quantity]) => {
+      const product = bolos.find((item) => item.id === id);
+      return sum + (product ? Math.round(product.preco * 100) * quantity : 0);
+    }, 0) / 100,
+  );
   $('#bag-footer').classList.toggle('hidden', !ids.length);
   refreshIcons();
 }
@@ -837,21 +860,20 @@ function buildWhatsAppUrl() {
     return { product: b, quantity: qtd };
   });
   const linhas = items.map(({ product, quantity }) =>
-    `• ${quantity}x ${product.nome}${product.preco == null ? '' : ` — ${formatCurrency(product.preco)} cada`}`
+    `• ${quantity}x ${product.nome} — ${formatCurrency(product.preco)} cada`
   );
-  const total = items.every(({ product }) => product.preco != null)
-    ? items.reduce((sum, { product, quantity }) => sum + product.preco * quantity, 0)
-    : null;
+  const totalCents = items.reduce((sum, { product, quantity }) =>
+    sum + Math.round(product.preco * 100) * quantity, 0);
   const obs = $('#bag-notes').value.trim();
   const unit = unidadeAtiva();
   const msg = [
     `Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de encomendar:`,
     '',
     ...linhas,
-    ...(total == null ? [] : ['', `Total informado: ${formatCurrency(total)}`]),
+    ['', `Subtotal: ${formatCurrency(totalCents / 100)}`],
     ...(obs ? ['', `Observações: ${obs}`] : []),
     '',
-    total == null ? 'Poderia me informar os valores e a disponibilidade? 😊' : 'Poderia confirmar a disponibilidade? 😊',
+    'Poderia confirmar a disponibilidade e o valor da entrega? 😊',
   ].join('\n');
   return `https://wa.me/${unit.whatsapp}?text=${encodeURIComponent(msg)}`;
 }

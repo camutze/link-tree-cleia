@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>La Bolaria · Curitiba</title>
+  <meta name="description" content="Acesse cardápio, localização, delivery e redes sociais da La Bolaria." />
+  <meta name="theme-color" content="#96B08A" />
+  <meta property="og:title" content="La Bolaria · Curitiba" />
+  <meta property="og:description" content="Bolo mineiro com amor e tradição!" />
+  <meta property="og:image" content="src/logo.png" />
+  <meta property="og:type" content="website" />
+
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Orbitron:wght@500;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bolaria: {
+              sage: '#96B08A', forest: '#3D5237', sageLight: '#E6EDE2',
+              cream: '#FAFBF8', caramel: '#C89D54', olive: '#688048',
+              oliveDark: '#3B4B26', creamWarm: '#F5EAC8', creamBorder: '#DFC99E',
+              gold: '#E3B45A', goldDark: '#916E2A',
+            },
+          },
+          fontFamily: {
+            serif: ['"Playfair Display"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <link rel="stylesheet" href="css/style.css?v=2" />
+</head>
+
+<body class="relative flex min-h-screen flex-col bg-bolaria-cream font-sans text-bolaria-oliveDark antialiased">
+  <div class="hero-wave absolute inset-x-0 top-0 h-60 md:h-80"></div>
+  <span class="blob floaty left-[8%] top-8 h-20 w-20 bg-bolaria-gold/30" aria-hidden="true"></span>
+  <span class="blob floaty right-[12%] top-36 h-12 w-12 bg-white/25" style="animation-delay:1.2s" aria-hidden="true"></span>
+  <div class="bg-dots pointer-events-none absolute inset-x-0 top-60 bottom-0 md:top-80"></div>
+
+  <button id="share-btn" type="button" aria-label="Compartilhar esta página"
+    class="fixed right-4 top-4 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-white/25 text-white backdrop-blur transition hover:bg-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-white md:right-8 md:top-8 md:h-12 md:w-12">
+    <i data-lucide="share-2" class="h-5 w-5" aria-hidden="true"></i>
+  </button>
+
+  <main class="relative z-10 mx-auto flex w-full max-w-md flex-1 flex-col items-center px-5 pb-14 pt-14 md:max-w-xl md:px-8 md:pb-20 md:pt-20 lg:max-w-2xl">
+    <header class="flex flex-col items-center text-center">
+      <div class="fade-in-up floaty rounded-full bg-white p-1.5 shadow-xl shadow-bolaria-forest/25 md:p-2">
+        <img src="src/logo.png" alt="Logo La Bolaria" width="224" height="224"
+          class="h-36 w-36 rounded-full md:h-48 md:w-48 lg:h-56 lg:w-56" />
+      </div>
+      <h1 class="fade-in-up mt-5 font-serif text-4xl font-semibold text-bolaria-forest md:mt-7 md:text-5xl lg:text-6xl">La Bolaria</h1>
+      <p id="unit-heading" class="fade-in-up mt-2 flex items-center gap-2 text-xs font-bold tracking-[0.25em] text-bolaria-goldDark md:mt-3 md:gap-3 md:text-sm">
+        <span class="h-px w-6 bg-bolaria-gold md:w-10"></span>
+        <span data-unit-label>LA BOLARIA · CURITIBA</span>
+        <span class="h-px w-6 bg-bolaria-gold md:w-10"></span>
+      </p>
+      <p class="fade-in-up mt-3 font-serif text-base italic text-bolaria-forest/80 md:mt-4 md:text-xl">
+        Bolo mineiro com amor e tradição!
+      </p>
+      <p class="fade-in-up mt-3 inline-flex items-center gap-2 rounded-full bg-bolaria-creamWarm px-4 py-1.5 text-xs font-semibold text-bolaria-oliveDark ring-1 ring-bolaria-creamBorder md:text-sm">
+        <i data-lucide="heart" class="h-3.5 w-3.5 fill-current text-[#B05A6A]" aria-hidden="true"></i>
+        Bolo com sabor de Casa de Vó
+      </p>
+    </header>
+
+    <p id="links-status" class="hidden mt-5 w-full rounded-2xl bg-bolaria-creamWarm px-4 py-3 text-sm text-bolaria-oliveDark" role="status"></p>
+    <nav id="links" aria-label="Links da La Bolaria" class="mt-8 flex w-full flex-col gap-4 md:mt-12 md:gap-5"></nav>
+  </main>
+
+  <div class="sprinkles relative z-10" aria-hidden="true"></div>
+  <footer class="footer-brand relative z-10 text-white">
+    <div class="mx-auto max-w-6xl px-6 py-8 text-center md:px-8">
+      <nav id="other-stores" class="hidden" aria-label="Outras lojas">
+        <p class="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-bolaria-gold">Outras lojas</p>
+        <div id="store-links" class="flex flex-wrap justify-center gap-2"></div>
+      </nav>
+      <div class="mt-6 flex flex-col items-center gap-5 md:flex-row md:justify-between">
+        <div>
+          <p class="font-serif text-xl font-semibold">La Bolaria · <span data-unit-name>Loja</span></p>
+          <p class="mt-1 text-sm text-white/70">Curitiba/PR</p>
+          <p class="mt-1 text-xs text-white/55">© <span id="year"></span> La Bolaria®. Todos os direitos reservados.</p>
+        </div>
+        <a href="https://labolaria.com.br/" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold text-bolaria-gold hover:text-white">
+          Site oficial La Bolaria
+        </a>
+      </div>
+      <div class="mt-6 flex items-end justify-between gap-4 border-t border-white/10 pt-5 text-[11px] text-white/45">
+        <a href="pages/admin.html" class="text-right text-white/45 hover:text-white/80">Acesso administrativo</a>
+        <a href="https://instagram.com/camutze" target="_blank" rel="noopener noreferrer" class="dev-signature dev-signature--compact" aria-label="Desenvolvido por Camutze Solutions (Instagram)">
+          <span class="dev-signature__label">desenvolvido por</span>
+          <span class="dev-signature__name">CAMUTZE</span>
+          <span class="dev-signature__sub">SOLUTIONS</span>
+        </a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="toast" role="status" aria-live="polite"
+    class="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-oliveDark px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"></div>
+
+  <script src="script/config.js"></script>
+  <script src="script/links.js"></script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 /* =========================================================================
-   La Bolaria · Hauer — estilos compartilhados (index.html e pages/cardapio.html)
+   La Bolaria — estilos compartilhados do Linktree e do cardápio
    ========================================================================= */
 
 :root {
@@ -273,9 +273,27 @@ body {
   color: rgba(255, 255, 255, 0.75);
   transition: color 0.2s ease, transform 0.2s ease;
 }
+.dev-signature--compact {
+  align-items: flex-end;
+  color: rgba(255, 255, 255, 0.3);
+}
+.dev-signature--compact .dev-signature__label {
+  font-size: 0.45rem;
+  margin-bottom: 0.14rem;
+}
+.dev-signature--compact .dev-signature__name {
+  font-size: 0.62rem;
+}
+.dev-signature--compact .dev-signature__sub {
+  font-size: 0.34rem;
+  margin-top: 0.08rem;
+}
 .dev-signature:hover {
   color: #fff;
   transform: translateY(-1px);
+}
+.dev-signature--compact:hover {
+  color: rgba(255, 255, 255, 0.55);
 }
 .dev-signature__label {
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif;

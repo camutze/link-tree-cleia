@@ -1,33 +1,33 @@
-# La Bolaria · Cardápio
+# La Bolaria · Linktree e cardápio
 
-O endereço principal abre o cardápio em `pages/cardapio.html`. A página antiga de links não é mais exibida. O cardápio e o banco de dados são compartilhados pelas unidades **Hauer** e **Água Verde**. O link de cada Linktree informa a unidade na URL; o cardápio seleciona automaticamente o WhatsApp correspondente.
+Nenhuma loja ou slug vem pré-cadastrado. A raiz (`/`) mostra o Linktree genérico; crie cada loja pelo painel e escolha o endereço, por exemplo `/sao-jose`. Todas as páginas usam o mesmo template e compartilham o catálogo do cardápio.
 
 ## Funcionalidades
 
-- Catálogo compartilhado de categorias e produtos, com preço, foto, disponibilidade e link do iFood.
+- Linktree com cardápio, localização, WhatsApp, Instagram, Facebook, 99, iFood e Yooga por loja.
+- Catálogo compartilhado de categorias e produtos, com preço, foto e disponibilidade.
 - Busca, filtros e sacola de pedidos.
-- Identificação da unidade pelo link de entrada e envio do pedido ao WhatsApp correspondente.
-- Painel administrativo com login em `pages/admin.html`, para gerenciar produtos, categorias e os telefones das duas unidades.
+- Identificação da loja pelo link de entrada e envio do pedido ao WhatsApp correspondente, sem seletor.
+- Painel administrativo com login em `pages/admin.html`, para criar lojas, gerenciar produtos e links, e exportar ou importar o banco.
 - Cloudflare Worker para API/autenticação, D1 para os dados e R2 para fotos.
 
-## Unidades e telefones
+## Unidades e links
 
-Hauer e Água Verde compartilham todos os produtos e preços. Os telefones são independentes e editados no painel, na seção **Unidades e WhatsApp**. Digitar um número local de 10 ou 11 dígitos acrescenta o código `55` automaticamente. A migração cadastra o WhatsApp já conhecido do Hauer; o WhatsApp de Água Verde fica vazio até ser informado no painel. Enquanto estiver vazio, pedidos dessa unidade não podem ser enviados.
+Todas as lojas compartilham produtos e preços. WhatsApp, localização, Instagram, Facebook, 99, iFood e Yooga são editados individualmente por loja no painel. Ao criar uma loja, o painel sugere um slug a partir do nome; ele pode ser ajustado e não pode duplicar outro endereço. Lojas ainda não criadas retornam 404. O rodapé permite acessar as outras lojas, mostra a assinatura Camutze e o acesso ao painel. Números locais de 10 ou 11 dígitos recebem o código `55` automaticamente; os demais links precisam usar HTTPS. Se um link não estiver cadastrado, aparece como “Em breve”.
 
-Configure o link de cardápio no Linktree de cada unidade assim:
+## Backup do banco
 
-- Hauer: `https://cleia.camutze.com/pages/cardapio.html?unidade=hauer`
-- Água Verde: `https://cleia.camutze.com/pages/cardapio.html?unidade=agua-verde`
+Na seção **Backup do banco de dados** do painel, exporte lojas, links, categorias e produtos para JSON (até 20 MB). A importação substitui esses dados e pede confirmação; as tentativas de login são limpas. O backup não contém as imagens do R2; as fotos só estarão disponíveis se os objetos continuarem no bucket de origem.
 
-O parâmetro identifica somente uma das unidades configuradas; o número vem da configuração do painel, não de um número arbitrário na URL.
+O link do cardápio gerado por cada loja informa seu identificador interno, sem exibir um seletor.
 
-## Importação do catálogo inicial
+## Cadastro do catálogo
 
-No primeiro login, o painel importa os produtos e categorias padrão do site uma única vez. A importação é aditiva e ignora categorias/produtos já existentes, sem substituir dados editados. A migração `0002` remove somente o produto de teste “BOLO DA CLEIDE” e a categoria de teste “pamonha”, cria as duas unidades e prepara o marcador de importação.
+Categorias e produtos são cadastrados manualmente pelo painel. Todo produto precisa ter um preço; `R$ 0,00` é válido para itens gratuitos. Itens sem preço não são publicados no cardápio. Os preços são compartilhados entre as lojas, e o pedido exibe e envia o subtotal calculado.
 
 ## Cloudflare
 
-O Worker `link-tree-cleia` serve o site e a API; o deploy acompanha `main`. D1 guarda o catálogo e as unidades, e R2 guarda as fotos. Os segredos `ADMIN_USERNAME`, `ADMIN_PASSWORD` e `SESSION_SECRET` devem existir nas configurações secretas do Worker; não os salve neste repositório.
+O Worker `link-tree-cleia` serve o site e a API; o deploy acompanha `main`. D1 guarda o catálogo e as lojas, e R2 guarda as fotos. A migration `0005` remove as lojas Hauer e Água Verde que existiam como dados iniciais. Os segredos `ADMIN_USERNAME`, `ADMIN_PASSWORD` e `SESSION_SECRET` devem existir nas configurações secretas do Worker; não os salve neste repositório.
 
 Antes de publicar as mudanças do Worker, aplique as migrations no D1 remoto:
 
@@ -52,12 +52,14 @@ npm test
 Estrutura principal:
 
 ```text
-index.html                         # Redireciona para o cardápio
+index.html                         # Redireciona para a raiz genérica
+linktree.html                      # Layout reutilizável dos Linktrees
 pages/cardapio.html                # Cardápio público
 pages/admin.html                   # Painel administrativo
+script/links.js                    # Links carregados para a unidade da página
 script/cardapio.js                 # Interface, catálogo local de fallback e pedidos
 script/admin.js                    # Login e operações administrativas
 cloudflare/worker.mjs              # API do Worker
-cloudflare/migrations/             # Esquema D1 e alterações incrementais
+cloudflare/migrations/             # Esquema D1 e alterações incrementais, incluindo lojas vazias
 tests/cloudflare-worker.test.mjs   # Testes da API
 ```
