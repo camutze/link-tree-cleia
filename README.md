@@ -3,8 +3,8 @@
 ![HTML5](https://img.shields.io/badge/HTML5-E34F26?style=for-the-badge&logo=html5&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
-![Lucide](https://img.shields.io/badge/Lucide_Icons-14452F?style=for-the-badge)
-![Status](https://img.shields.io/badge/status-em%20produ%C3%A7%C3%A3o-D4AF37?style=for-the-badge)
+![Lucide](https://img.shields.io/badge/Lucide_Icons-3D5237?style=for-the-badge)
+![Status](https://img.shields.io/badge/status-em%20produ%C3%A7%C3%A3o-C89D54?style=for-the-badge)
 
 Página estática de links (estilo *Linktree*) da confeitaria **La Bolaria, unidade Hauer (Curitiba/PR)**. Ela reúne num só endereço os canais de atendimento da loja: WhatsApp, localização, cardápios e Instagram.
 
@@ -20,17 +20,15 @@ A La Bolaria vende bolos caseiros no estilo mineiro, feitos com receitas tradici
 
 O layout junta duas referências da marca:
 
-| Referência | O que veio dela |
-|---|---|
-| **Estrutura e UX:** página `bio.site` da unidade La Bolaria Barra | Arquitetura de informação *mobile-first*: avatar circular centralizado, título e slogan, botões em formato de pílula (`rounded-full`) empilhados com ícone à esquerda, e a ordem dos links essenciais (WhatsApp → Localização → Cardápio → Cardápio de Natal). |
-| **Identidade visual:** arte oficial La Bolaria Hauer - Curitiba | Paleta e tipografia: verde institucional `#14452F`, dourado metálico `#D4AF37` / `#E8CD72`, tipografia serifada e o ícone do bolo com vapor (no avatar). O fundo claro `#F6F7F2` deixa a página leve e fácil de ler. |
+A identidade segue a logo circular verde-sálvia e o feed do Instagram da unidade: atmosfera acolhedora, caseira e luminosa, de confeitaria mineira.
 
-| Token Tailwind | Cor | Uso |
-|---|---|---|
-| `bolaria.green` | `#14452F` | Faixa do topo, textos, botão de destaque |
-| `bolaria.gold` | `#D4AF37` | Ícones, detalhes e bordas |
-| `bolaria.gold-light` | `#E8CD72` | Gradientes dourados |
-| `bolaria.cream` | `#F6F7F2` | Fundo da página |
+| Token Tailwind | Variável CSS | Cor | Uso |
+|---|---|---|---|
+| `bolaria-sage` | `--bolaria-sage` | `#96B08A` | Logo, faixa do topo, destaques |
+| `bolaria-forest` | `--bolaria-forest` | `#3D5237` | Textos principais, botões e hover |
+| `bolaria-sageLight` | `--bolaria-sage-light` | `#E6EDE2` | Fundo de ícones, badges e chips |
+| `bolaria-cream` | `--bolaria-cream` | `#FAFBF8` | Fundo das páginas |
+| `bolaria-caramel` | `--bolaria-caramel` | `#C89D54` | Detalhes quentes (selos, linhas) |
 
 Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (textos de apoio).
 
@@ -42,13 +40,13 @@ Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (texto
 |---|---|---|
 | 💬 **WhatsApp** (pedidos e atendimento) | `(41) 98452-5572`: [wa.me](https://wa.me/5541984525572?text=Ol%C3%A1!%20Vim%20pelo%20Instagram%20da%20La%20Bolaria%20Hauer%20e%20gostaria%20de%20fazer%20um%20pedido.) com a mensagem pré-preenchida *"Olá! Vim pelo Instagram da La Bolaria Hauer e gostaria de fazer um pedido."* | ✅ Ativo (botão em destaque) |
 | 📍 **Localização** | [Google Maps](https://maps.app.goo.gl/7yaiewKTDXM7eFkc6) | ✅ Ativo |
-| 📖 **La Bolaria Cardápio** | Link de PDF/Drive a definir | ⏳ "Em breve" |
-| 🎁 **La Bolaria Cardápio Natal** | Link de PDF/Drive a definir | ⏳ "Em breve" |
+| 📖 **Cardápio La Bolaria** | `pages/cardapio.html` (cardápio interativo) | ✅ Ativo |
+| 🎁 **La Bolaria Cardápio Natal** | `pages/cardapio.html?categoria=natal` | ✅ Ativo |
 | 📸 **Instagram** | [@labolaria.hauercuritiba](https://www.instagram.com/labolaria.hauercuritiba?dmpr=MWlqNzN0djU5YjNxMA==) | ✅ Ativo (botão e rodapé) |
 
 ## ✨ Funcionalidades
 
-- **Renderização dinâmica:** todos os botões são gerados a partir de um único array (`linksData`) no `script.js`. Para atualizar o conteúdo, não é preciso mexer no HTML.
+- **Renderização dinâmica:** todos os botões são gerados a partir de um único array (`linksData`) no `script/links.js`. Para atualizar o conteúdo, não é preciso mexer no HTML.
 - **Botão de destaque para conversão:** o WhatsApp aparece primeiro, em verde e dourado, para chamar mais atenção que os outros.
 - **Estado "Em breve" automático:** um item com `url` vazia aparece desabilitado, com o selo *Em breve*. Assim o cardápio pode ser anunciado antes de o PDF ficar pronto.
 - **Compartilhar a página:** o botão no canto superior direito usa a **Web Share API** nativa (menu de compartilhar do celular). Quando ela não está disponível, o link é **copiado para a área de transferência** e aparece um aviso na tela.
@@ -63,22 +61,50 @@ Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (texto
 
 ```
 .
-├── index.html          # Estrutura da página, config do Tailwind (cores/fontes) e animações CSS
-├── script.js           # Array linksData, renderização dos botões, compartilhamento
-├── logo.jpeg           # Avatar circular (recorte quadrado da arte da unidade Hauer)
-├── hauer cleia.jpeg    # Arte original da marca (fonte do logo)
-├── favicon.ico         # Favicon (16/32/48 px) com o ícone do bolo
-├── favicon-32x32.png   # Favicon PNG para navegadores modernos
-├── icon-192.png        # Ícone para Android / atalho na tela inicial
-├── apple-touch-icon.png # Ícone para iPhone/iPad (180×180)
+├── index.html            # Página inicial (links) com a paleta verde-sálvia
+├── pages/
+│   └── cardapio.html     # Cardápio interativo (busca, filtros, pedido pelo WhatsApp)
+├── css/
+│   └── style.css         # Variáveis de cor, scrollbar, animações e estilos compartilhados
+├── script/
+│   ├── links.js          # Array linksData e botões da página inicial
+│   └── cardapio.js       # Base de dados dos bolos (sem preços), filtros, busca e sacola
+├── src/
+│   └── logo.png          # Logo circular verde-sálvia (fundo transparente)
+├── favicon.ico           # Favicons com o bolo da logo sobre o verde-sálvia
+├── favicon-32x32.png
+├── icon-192.png
+├── apple-touch-icon.png
 └── README.md
+```
+
+## 🍰 Cardápio interativo (`pages/cardapio.html`)
+
+- **Busca** por nome, descrição ou selo, ignorando acentos ("fuba" encontra "Fubá").
+- **Filtros por categoria** (Todos, Tradicionais, Com cobertura, Bolo no pote, Natal). O filtro fica na URL: `pages/cardapio.html?categoria=natal` abre direto nos bolos de Natal (é o link do botão "Cardápio Natal").
+- **Montar pedido:** o cliente adiciona sabores e quantidades, e a sacola fica salva no navegador. Ao enviar, abre o WhatsApp com a lista pronta e as observações. Os **valores não aparecem** na página: são combinados pelo WhatsApp.
+- Cards sem foto mostram uma **ilustração do bolo** com as cores do sabor. Para usar foto real, preencha o campo `imagem`.
+
+Para editar, mexa no array `bolos` no início de `script/cardapio.js`:
+
+```js
+{
+  id: 'fuba-cremoso',                 // único, sem espaços
+  nome: 'Fubá Cremoso',
+  descricao: 'Aquele bolo de fubá molhadinho...',
+  categoria: 'tradicionais',          // id de uma das `categorias`
+  tags: ['Casa de Vó', 'Mais pedido'],
+  imagem: '../src/bolos/fuba.jpg',    // opcional
+  arte: { massa: '#E9C46A', cobertura: '#4A2A1A', confeitos: false, fundo: '#FBF3DD' },
+  disponivel: true,                   // false = "Indisponível"
+},
 ```
 
 ---
 
 ## 🛠️ Guia rápido de manutenção
 
-Todo o conteúdo dos botões fica no início do **`script.js`**, no array `linksData`:
+Todo o conteúdo dos botões fica no início do **`script/links.js`**, no array `linksData`:
 
 ```js
 const linksData = [
@@ -138,7 +164,7 @@ encodeURIComponent('Olá! Gostaria de encomendar um bolo.')
 ```
 
 ### 🖼️ Trocar o logo
-Substitua o `logo.jpeg` por uma imagem **quadrada** com o mesmo nome (600×600 px é suficiente).
+Substitua o `src/logo.png` por uma imagem **quadrada** com o mesmo nome (600×600 px, de preferência com fundo transparente).
 
 ---
 

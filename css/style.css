@@ -1,0 +1,161 @@
+/* =========================================================================
+   La Bolaria · Hauer — estilos compartilhados (index.html e pages/cardapio.html)
+   ========================================================================= */
+
+:root {
+  --bolaria-sage: #96b08a;
+  --bolaria-forest: #3d5237;
+  --bolaria-sage-light: #e6ede2;
+  --bolaria-cream: #fafbf8;
+  --bolaria-white: #ffffff;
+  --bolaria-caramel: #c89d54;
+  --bolaria-caramel-dark: #9c7533;
+
+  --shadow-soft: 0 10px 30px -12px rgba(61, 82, 55, 0.25);
+  --shadow-lift: 0 18px 40px -16px rgba(61, 82, 55, 0.35);
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background-color: var(--bolaria-cream);
+  color: var(--bolaria-forest);
+}
+
+::selection {
+  background: var(--bolaria-sage);
+  color: var(--bolaria-white);
+}
+
+/* ---------- Scrollbar ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--bolaria-sage) var(--bolaria-sage-light);
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bolaria-sage-light); }
+::-webkit-scrollbar-thumb {
+  background: var(--bolaria-sage);
+  border-radius: 999px;
+  border: 2px solid var(--bolaria-sage-light);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--bolaria-forest); }
+
+/* Rolagem horizontal sem barra visível (chips de filtro) */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* ---------- Fundo com textura suave ---------- */
+.bg-dots {
+  background-image: radial-gradient(rgba(150, 176, 138, 0.22) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* Faixa sálvia com curva no topo das páginas */
+.hero-wave {
+  background:
+    radial-gradient(120% 80% at 50% 0%, #a8c09c 0%, var(--bolaria-sage) 55%, #86a17a 100%);
+  border-bottom-left-radius: 50% 18%;
+  border-bottom-right-radius: 50% 18%;
+}
+
+/* Linha decorativa com pontas (como na logo) */
+.logo-rule {
+  position: relative;
+  height: 1px;
+  background: currentColor;
+}
+.logo-rule::before,
+.logo-rule::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  width: 5px;
+  height: 5px;
+  background: currentColor;
+}
+.logo-rule::before { left: 0; }
+.logo-rule::after { right: 0; }
+
+/* ---------- Animações ---------- */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes floaty {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+@keyframes steam {
+  0%   { opacity: 0; transform: translateY(4px) scaleY(0.9); }
+  40%  { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(-10px) scaleY(1.1); }
+}
+@keyframes pop {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+.fade-in-up {
+  opacity: 0;
+  animation: fadeInUp 0.6s ease-out forwards;
+}
+.floaty { animation: floaty 5s ease-in-out infinite; }
+.steam  { animation: steam 2.4s ease-in-out infinite; transform-origin: bottom; }
+.pop    { animation: pop 0.35s ease-out; }
+/* entrada + flutuação no mesmo elemento */
+.fade-in-up.floaty {
+  animation: fadeInUp 0.6s ease-out forwards, floaty 5s ease-in-out 0.6s infinite;
+}
+
+/* ---------- Cards do cardápio ---------- */
+.menu-card {
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+  box-shadow: var(--shadow-soft);
+}
+.menu-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-lift);
+}
+.menu-card .cake-art {
+  transition: transform 0.4s ease;
+}
+.menu-card:hover .cake-art {
+  transform: scale(1.06) rotate(-2deg);
+}
+
+/* Chip de filtro ativo */
+.chip[aria-pressed='true'] {
+  background: var(--bolaria-forest);
+  color: var(--bolaria-white);
+  border-color: var(--bolaria-forest);
+  box-shadow: 0 8px 20px -10px rgba(61, 82, 55, 0.6);
+}
+
+/* Gaveta da sacola */
+.drawer {
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.drawer[data-open='false'] { transform: translateY(105%); }
+.drawer[data-open='true']  { transform: translateY(0); }
+.backdrop {
+  transition: opacity 0.3s ease;
+}
+.backdrop[data-open='false'] { opacity: 0; pointer-events: none; }
+.backdrop[data-open='true']  { opacity: 1; }
+
+@media (min-width: 768px) {
+  .drawer[data-open='false'] { transform: translateX(105%); }
+  .drawer[data-open='true']  { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .fade-in-up { animation: none; opacity: 1; }
+  .floaty, .fade-in-up.floaty, .steam, .pop { animation: none; opacity: 1; }
+  .menu-card, .menu-card .cake-art, .drawer, .backdrop { transition: none; }
+}

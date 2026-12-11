@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>La Bolaria Hauer · Curitiba</title>
-  <meta name="description" content="La Bolaria Hauer - Curitiba. Bolo mineiro com amor e tradição! Faça seu pedido pelo WhatsApp, veja nossa localização e cardápios." />
-  <meta name="theme-color" content="#14452F" />
+  <meta name="description" content="La Bolaria Hauer - Curitiba. Bolo mineiro com amor e tradição! Faça seu pedido pelo WhatsApp, veja nosso cardápio e localização." />
+  <meta name="theme-color" content="#96B08A" />
 
   <!-- Open Graph (pré-visualização ao compartilhar) -->
   <meta property="og:title" content="La Bolaria Hauer · Curitiba" />
   <meta property="og:description" content="Bolo mineiro com amor e tradição!" />
-  <meta property="og:image" content="logo.jpeg" />
+  <meta property="og:image" content="src/logo.png" />
   <meta property="og:type" content="website" />
 
   <link rel="icon" href="favicon.ico" sizes="any" />
@@ -21,7 +21,7 @@
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- Tailwind CSS (CDN, sem build) -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -31,12 +31,11 @@
         extend: {
           colors: {
             bolaria: {
-              green: '#14452F',
-              'green-dark': '#0D3322',
-              'green-soft': '#E3EBDF',
-              gold: '#D4AF37',
-              'gold-light': '#E8CD72',
-              cream: '#F6F7F2',
+              sage: '#96B08A',
+              forest: '#3D5237',
+              sageLight: '#E6EDE2',
+              cream: '#FAFBF8',
+              caramel: '#C89D54',
             },
           },
           fontFamily: {
@@ -51,68 +50,55 @@
   <!-- Ícones Lucide -->
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
 
-  <style>
-    @keyframes fadeInUp {
-      from { opacity: 0; transform: translateY(16px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-    .fade-in-up {
-      opacity: 0;
-      animation: fadeInUp 0.6s ease-out forwards;
-    }
-    .gold-text {
-      background: linear-gradient(135deg, #B8912A 0%, #E8CD72 45%, #D4AF37 70%, #A8841F 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .fade-in-up { animation: none; opacity: 1; }
-    }
-  </style>
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 
-<body class="min-h-screen bg-bolaria-cream font-sans text-bolaria-green antialiased">
-  <!-- Faixa verde institucional no topo -->
-  <div class="absolute inset-x-0 top-0 -z-0 h-56 md:h-72 lg:h-80 bg-gradient-to-b from-bolaria-green to-bolaria-green-dark"></div>
+<body class="relative min-h-screen bg-bolaria-cream font-sans text-bolaria-forest antialiased">
+  <!-- Faixa sálvia no topo -->
+  <div class="hero-wave absolute inset-x-0 top-0 h-60 md:h-80"></div>
+  <div class="bg-dots pointer-events-none absolute inset-x-0 top-60 bottom-0 md:top-80"></div>
 
   <!-- Botão de compartilhar -->
   <button
     id="share-btn"
     type="button"
     aria-label="Compartilhar esta página"
-    class="fixed right-4 top-4 md:right-8 md:top-8 z-20 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-full bg-white/10 text-bolaria-gold-light backdrop-blur transition hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold"
+    class="fixed right-4 top-4 md:right-8 md:top-8 z-20 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-full bg-white/25 text-white backdrop-blur transition hover:bg-white/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
   >
     <i data-lucide="share-2" class="h-5 w-5"></i>
   </button>
 
-  <main class="relative z-10 mx-auto flex max-w-md md:max-w-xl lg:max-w-2xl flex-col items-center px-5 md:px-8 pb-10 md:pb-16 pt-16 md:pt-20">
+  <main class="relative z-10 mx-auto flex max-w-md md:max-w-xl lg:max-w-2xl flex-col items-center px-5 md:px-8 pb-10 md:pb-16 pt-14 md:pt-20">
     <!-- Cabeçalho / perfil -->
     <header class="flex flex-col items-center text-center">
-      <div class="fade-in-up rounded-full bg-gradient-to-br from-bolaria-gold-light via-bolaria-gold to-[#A8841F] p-1 shadow-xl shadow-bolaria-green/30">
+      <div class="fade-in-up floaty rounded-full bg-white p-1.5 md:p-2 shadow-xl shadow-bolaria-forest/25">
         <img
-          src="logo.jpeg"
-          alt="Logo La Bolaria Hauer - Curitiba"
-          width="144"
-          height="144"
-          class="h-36 w-36 md:h-48 md:w-48 lg:h-56 lg:w-56 rounded-full border-4 md:border-[6px] border-bolaria-cream object-cover"
+          src="src/logo.png"
+          alt="Logo La Bolaria"
+          width="224"
+          height="224"
+          class="h-36 w-36 md:h-48 md:w-48 lg:h-56 lg:w-56 rounded-full"
         />
       </div>
 
-      <h1 class="fade-in-up mt-5 md:mt-7 font-serif text-4xl md:text-5xl lg:text-6xl font-semibold" style="animation-delay: 0.1s">
+      <h1 class="fade-in-up mt-5 md:mt-7 font-serif text-4xl md:text-5xl lg:text-6xl font-semibold text-bolaria-forest" style="animation-delay: 0.1s">
         La Bolaria
       </h1>
-      <p class="fade-in-up mt-1 md:mt-3 flex items-center gap-2 md:gap-3 text-sm md:text-base font-medium tracking-[0.2em] text-bolaria-gold" style="animation-delay: 0.15s">
-        <span class="h-px w-6 md:w-10 bg-bolaria-gold"></span>
+      <p class="fade-in-up mt-2 md:mt-3 flex items-center gap-2 md:gap-3 text-xs md:text-sm font-semibold tracking-[0.25em] text-bolaria-caramel" style="animation-delay: 0.15s">
+        <span class="h-px w-6 md:w-10 bg-bolaria-caramel/70"></span>
         HAUER · CURITIBA
-        <span class="h-px w-6 md:w-10 bg-bolaria-gold"></span>
+        <span class="h-px w-6 md:w-10 bg-bolaria-caramel/70"></span>
       </p>
-      <p class="fade-in-up mt-3 md:mt-4 font-serif text-sm md:text-lg uppercase tracking-wider text-bolaria-green/80" style="animation-delay: 0.2s">
+      <p class="fade-in-up mt-3 md:mt-4 font-serif text-base md:text-xl italic text-bolaria-forest/80" style="animation-delay: 0.2s">
         Bolo mineiro com amor e tradição!
+      </p>
+      <p class="fade-in-up mt-3 inline-flex items-center gap-2 rounded-full bg-bolaria-sageLight px-4 py-1.5 text-xs md:text-sm font-medium text-bolaria-forest" style="animation-delay: 0.25s">
+        <i data-lucide="heart" class="h-3.5 w-3.5 text-bolaria-caramel" aria-hidden="true"></i>
+        Bolo com sabor de Casa de Vó
       </p>
     </header>
 
-    <!-- Links (renderizados por script.js) -->
+    <!-- Links (renderizados por script/links.js) -->
     <nav id="links" aria-label="Links da La Bolaria" class="mt-8 md:mt-12 flex w-full flex-col gap-4 md:gap-5"></nav>
 
     <!-- Rodapé -->
@@ -122,11 +108,11 @@
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Instagram @labolaria.hauercuritiba"
-        class="flex h-10 w-10 md:h-12 md:w-12 items-center justify-center rounded-full border border-bolaria-gold/50 text-bolaria-green transition hover:bg-bolaria-gold hover:text-white"
+        class="flex h-10 w-10 md:h-12 md:w-12 items-center justify-center rounded-full border border-bolaria-sage text-bolaria-forest transition hover:bg-bolaria-sage hover:text-white"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor"/></svg>
       </a>
-      <p class="text-xs md:text-sm text-bolaria-green/60">
+      <p class="text-xs md:text-sm text-bolaria-forest/60">
         © <span id="year"></span> La Bolaria Hauer · Curitiba/PR
       </p>
     </footer>
@@ -137,9 +123,9 @@
     id="toast"
     role="status"
     aria-live="polite"
-    class="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-green px-5 py-3 text-sm font-medium text-bolaria-cream opacity-0 shadow-lg transition duration-300"
+    class="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-forest px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"
   ></div>
 
-  <script src="script.js"></script>
+  <script src="script/links.js"></script>
 </body>
 </html>

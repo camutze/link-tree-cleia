@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cardápio · La Bolaria Hauer · Curitiba</title>
+  <meta name="description" content="Cardápio da La Bolaria Hauer - Curitiba. Bolos mineiros caseiros, bolo no pote e especiais de Natal. Monte seu pedido e envie pelo WhatsApp." />
+  <meta name="theme-color" content="#96B08A" />
+
+  <meta property="og:title" content="Cardápio · La Bolaria Hauer" />
+  <meta property="og:description" content="Bolo com sabor de Casa de Vó. Monte seu pedido e envie pelo WhatsApp." />
+  <meta property="og:image" content="../src/logo.png" />
+  <meta property="og:type" content="website" />
+
+  <link rel="icon" href="../favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="../icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="../apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bolaria: {
+              sage: '#96B08A',
+              forest: '#3D5237',
+              sageLight: '#E6EDE2',
+              cream: '#FAFBF8',
+              caramel: '#C89D54',
+            },
+          },
+          fontFamily: {
+            serif: ['"Playfair Display"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+
+  <link rel="stylesheet" href="../css/style.css" />
+</head>
+
+<body class="relative min-h-screen bg-bolaria-cream font-sans text-bolaria-forest antialiased">
+  <!-- Barra superior -->
+  <header class="sticky top-0 z-30 border-b border-bolaria-sage/20 bg-bolaria-cream/85 backdrop-blur-md">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 md:px-8">
+      <a href="../index.html" class="flex items-center gap-2 rounded-full py-1 pr-3 text-sm font-semibold text-bolaria-forest transition hover:text-bolaria-sage focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel" aria-label="Voltar para a página inicial">
+        <i data-lucide="arrow-left" class="h-5 w-5" aria-hidden="true"></i>
+        <img src="../src/logo.png" alt="" width="36" height="36" class="h-9 w-9 rounded-full" />
+        <span class="hidden font-serif text-lg sm:inline">La Bolaria</span>
+      </a>
+
+      <button type="button" data-open-bag
+        class="relative flex items-center gap-2 rounded-full bg-bolaria-forest px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-bolaria-forest/20 transition hover:bg-bolaria-sage focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel focus-visible:ring-offset-2"
+        aria-label="Abrir meu pedido">
+        <i data-lucide="shopping-bag" class="h-4 w-4" aria-hidden="true"></i>
+        <span class="hidden sm:inline">Meu pedido</span>
+        <span data-bag-count class="hidden absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-bolaria-caramel px-1.5 text-xs font-bold text-white ring-2 ring-bolaria-cream">0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Hero -->
+  <section class="relative overflow-hidden">
+    <div class="hero-wave absolute inset-x-0 top-0 h-full"></div>
+    <div class="relative mx-auto flex max-w-6xl flex-col items-center px-5 pb-16 pt-10 text-center text-white md:flex-row md:items-center md:gap-10 md:px-8 md:pb-20 md:pt-14 md:text-left">
+      <img src="../src/logo.png" alt="Logo La Bolaria" width="160" height="160"
+        class="fade-in-up floaty h-28 w-28 rounded-full shadow-2xl shadow-bolaria-forest/30 ring-4 ring-white/70 md:h-40 md:w-40" />
+      <div class="mt-5 md:mt-0">
+        <p class="fade-in-up text-xs font-semibold uppercase tracking-[0.3em] text-white/85" style="animation-delay:.05s">Hauer · Curitiba</p>
+        <h1 class="fade-in-up mt-2 font-serif text-4xl font-semibold leading-tight md:text-6xl" style="animation-delay:.1s">
+          Nosso Cardápio
+        </h1>
+        <div class="fade-in-up logo-rule mx-auto mt-4 w-40 text-white/80 md:mx-0" style="animation-delay:.15s"></div>
+        <p class="fade-in-up mt-4 max-w-xl font-serif text-lg italic text-white/95 md:text-xl" style="animation-delay:.2s">
+          Bolo com sabor de Casa de Vó, feito com amor e tradição mineira.
+        </p>
+        <p class="fade-in-up mt-4 inline-flex items-center gap-2 rounded-full bg-white/20 px-4 py-2 text-xs font-medium backdrop-blur md:text-sm" style="animation-delay:.25s">
+          <i data-lucide="message-circle-heart" class="h-4 w-4" aria-hidden="true"></i>
+          Monte seu pedido e receba os valores pelo WhatsApp
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <main class="relative mx-auto max-w-6xl px-4 pb-32 pt-4 md:px-8">
+    <!-- Busca + filtros -->
+    <section aria-label="Buscar e filtrar" class="sticky top-[61px] z-20 -mx-4 bg-bolaria-cream/90 px-4 pb-3 pt-3 backdrop-blur-md md:-mx-8 md:px-8 md:rounded-b-3xl">
+      <div class="relative">
+        <i data-lucide="search" class="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-bolaria-sage" aria-hidden="true"></i>
+        <label for="search" class="sr-only">Buscar sabor</label>
+        <input id="search" type="search" autocomplete="off" placeholder="Buscar sabor… ex.: fubá, chocolate, maracujá"
+          class="w-full rounded-full border border-bolaria-sage/40 bg-white py-3.5 pl-12 pr-12 text-sm text-bolaria-forest shadow-sm placeholder:text-bolaria-forest/40 focus:border-bolaria-sage focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25 md:text-base [&::-webkit-search-cancel-button]:hidden" />
+        <button id="search-clear" type="button" class="hidden absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-bolaria-forest/60 hover:bg-bolaria-sageLight hover:text-bolaria-forest" aria-label="Limpar busca">
+          <i data-lucide="x" class="h-4 w-4" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div id="chips" class="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0" role="toolbar" aria-label="Categorias"></div>
+    </section>
+
+    <p id="result-info" class="mt-4 text-sm font-medium text-bolaria-forest/60" aria-live="polite"></p>
+
+    <!-- Grade de bolos -->
+    <div id="grid" class="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 md:gap-6"></div>
+
+    <!-- Estado vazio -->
+    <div id="empty" class="hidden flex flex-col items-center py-16 text-center">
+      <span class="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-bolaria-sageLight text-bolaria-forest">
+        <i data-lucide="search-x" class="h-8 w-8" aria-hidden="true"></i>
+      </span>
+      <p class="mt-4 font-serif text-2xl text-bolaria-forest">Nenhum sabor encontrado</p>
+      <p class="mx-auto mt-2 max-w-sm text-sm text-bolaria-forest/70">Tente outro nome ou fale com a gente: se tem vontade de um sabor, a gente conversa!</p>
+      <button id="empty-reset" type="button" class="mt-5 rounded-full border border-bolaria-forest px-5 py-2.5 text-sm font-semibold text-bolaria-forest transition hover:bg-bolaria-forest hover:text-white">Ver todos os sabores</button>
+    </div>
+
+    <!-- Chamada final -->
+    <section class="mt-16 overflow-hidden rounded-3xl bg-bolaria-forest p-8 text-center text-white md:p-12">
+      <i data-lucide="cake-slice" class="mx-auto h-10 w-10 text-bolaria-caramel" aria-hidden="true"></i>
+      <h2 class="mt-3 font-serif text-3xl font-semibold md:text-4xl">Encomendas e dúvidas</h2>
+      <p class="mx-auto mt-3 max-w-lg text-sm text-white/80 md:text-base">Bolos feitos todos os dias. Para encomendas, tamanhos e valores, chame a gente no WhatsApp.</p>
+      <a href="https://wa.me/5541984525572?text=Ol%C3%A1!%20Vim%20pelo%20card%C3%A1pio%20online%20da%20La%20Bolaria%20Hauer%20e%20gostaria%20de%20tirar%20uma%20d%C3%BAvida."
+        target="_blank" rel="noopener noreferrer"
+        class="mt-6 inline-flex items-center gap-2 rounded-full bg-bolaria-sage px-6 py-3 font-semibold text-white transition hover:-translate-y-0.5 hover:bg-white hover:text-bolaria-forest">
+        <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.08.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35zM12.04 21.5h-.01a9.45 9.45 0 0 1-4.82-1.32l-.35-.21-3.58.94.96-3.49-.23-.36a9.43 9.43 0 0 1-1.45-5.03c0-5.22 4.25-9.47 9.48-9.47 2.53 0 4.91.99 6.7 2.78a9.41 9.41 0 0 1 2.77 6.7c0 5.22-4.25 9.47-9.47 9.47zm8.06-17.53A11.33 11.33 0 0 0 12.04.63C5.76.63.65 5.74.65 12.02c0 2.01.52 3.97 1.52 5.69L.55 23.6l6.04-1.58a11.37 11.37 0 0 0 5.44 1.39h.01c6.28 0 11.39-5.11 11.39-11.39 0-3.04-1.18-5.9-3.33-8.05z"/></svg>
+        (41) 98452-5572
+      </a>
+    </section>
+
+    <footer class="mt-10 text-center text-xs text-bolaria-forest/60 md:text-sm">
+      © <span id="year"></span> La Bolaria Hauer · Curitiba/PR · <a href="../index.html" class="underline decoration-bolaria-sage underline-offset-4 hover:text-bolaria-forest">Todos os links</a>
+    </footer>
+  </main>
+
+  <!-- Barra flutuante do pedido (aparece quando há itens) -->
+  <div id="bag-bar" class="fixed inset-x-0 bottom-4 z-30 flex translate-y-[150%] justify-center px-4 transition-transform duration-300" aria-hidden="true">
+    <button type="button" data-open-bag tabindex="-1"
+      class="flex w-full max-w-md items-center justify-between gap-3 rounded-full bg-bolaria-forest py-2 pl-2 pr-5 text-white shadow-2xl shadow-bolaria-forest/40 ring-1 ring-bolaria-caramel/40 transition hover:bg-[#33452e]">
+      <span class="flex items-center gap-3">
+        <span class="flex h-11 w-11 items-center justify-center rounded-full bg-bolaria-sage">
+          <i data-lucide="shopping-bag" class="h-5 w-5" aria-hidden="true"></i>
+        </span>
+        <span id="bag-bar-label" class="text-sm font-semibold">0 itens no pedido</span>
+      </span>
+      <span class="flex items-center gap-1 text-sm font-semibold text-bolaria-caramel">Ver pedido <i data-lucide="chevron-right" class="h-4 w-4" aria-hidden="true"></i></span>
+    </button>
+  </div>
+
+  <!-- Gaveta do pedido -->
+  <div id="backdrop" data-open="false" class="backdrop fixed inset-0 z-40 bg-bolaria-forest/40 backdrop-blur-sm"></div>
+  <aside id="drawer" data-open="false" inert role="dialog" aria-modal="true" aria-labelledby="bag-title"
+    class="drawer fixed inset-x-0 bottom-0 z-50 flex max-h-[88vh] flex-col rounded-t-3xl bg-bolaria-cream shadow-2xl md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-[420px] md:rounded-none md:rounded-l-3xl">
+    <div class="mx-auto mt-2 h-1.5 w-12 rounded-full bg-bolaria-sage/40 md:hidden"></div>
+    <div class="flex items-center justify-between border-b border-bolaria-sage/20 px-5 py-4">
+      <div>
+        <h2 id="bag-title" class="font-serif text-2xl font-semibold text-bolaria-forest">Meu pedido</h2>
+        <p class="text-xs text-bolaria-forest/60">Os valores são confirmados pelo WhatsApp</p>
+      </div>
+      <button id="bag-close" type="button" class="flex h-10 w-10 items-center justify-center rounded-full bg-bolaria-sageLight text-bolaria-forest transition hover:bg-bolaria-forest hover:text-white" aria-label="Fechar pedido">
+        <i data-lucide="x" class="h-5 w-5" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <ul id="bag-list" class="flex-1 space-y-3 overflow-y-auto px-5 py-4"></ul>
+
+    <div id="bag-footer" class="hidden space-y-3 border-t border-bolaria-sage/20 px-5 pb-6 pt-4">
+      <label for="bag-notes" class="block text-sm font-semibold text-bolaria-forest">Observações <span class="font-normal text-bolaria-forest/60">(opcional)</span></label>
+      <textarea id="bag-notes" rows="2" placeholder="Ex.: retirar sábado à tarde, bolo para aniversário…"
+        class="w-full resize-none rounded-2xl border border-bolaria-sage/40 bg-white px-4 py-3 text-sm placeholder:text-bolaria-forest/40 focus:border-bolaria-sage focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25"></textarea>
+      <button id="bag-send" type="button"
+        class="flex w-full items-center justify-center gap-2 rounded-full bg-bolaria-forest px-6 py-3.5 font-semibold text-white shadow-lg shadow-bolaria-forest/25 transition hover:bg-bolaria-sage focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel focus-visible:ring-offset-2">
+        <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><path d="M12.04.63C5.76.63.65 5.74.65 12.02c0 2.01.52 3.97 1.52 5.69L.55 23.6l6.04-1.58a11.37 11.37 0 0 0 5.44 1.39h.01c6.28 0 11.39-5.11 11.39-11.39 0-3.04-1.18-5.9-3.33-8.05A11.33 11.33 0 0 0 12.04.63zm5.43 13.75c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.08.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35z"/></svg>
+        Enviar pedido pelo WhatsApp
+      </button>
+      <button id="bag-clear" type="button" class="w-full rounded-full py-2 text-sm font-medium text-bolaria-forest/60 transition hover:text-bolaria-forest">Limpar pedido</button>
+    </div>
+  </aside>
+
+  <!-- Toast -->
+  <div id="toast" role="status" aria-live="polite"
+    class="pointer-events-none fixed left-1/2 top-20 z-[60] -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-forest px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"></div>
+
+  <script src="../script/cardapio.js"></script>
+</body>
+</html>
