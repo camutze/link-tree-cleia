@@ -22,12 +22,13 @@ Leia este arquivo e o `README.md` antes de alterar o projeto. Responda ao usuár
 
 ## Estado da produção (última verificação: 2026-12-11)
 
-- Repositório: branch `main`; último commit enviado: `804065a` (`fix: refresh client assets after deployment`).
+- Repositório: branch `main`; última alteração funcional publicada: `78a4dbf` (`fix: save store links and hide empty buttons`).
 - Worker `link-tree-cleia`, domínio `https://cleia.camutze.com` e endpoint alternativo `https://link-tree-cleia.camutze.workers.dev`.
-- Última versão publicada do Worker: `51691ba4-6892-440a-92d0-befe1286bf45`.
+- Última versão publicada do Worker: `dea83ade-f7bd-42c5-822b-ac0dbed94afd`.
 - D1 `la-bolaria-cardapio`, R2 `la-bolaria-cardapio`; confira IDs e bindings em `wrangler.toml`.
 - Migrations remotas `0001`–`0005` já foram aplicadas. A migration 0005 removeu as duas lojas iniciais, mas não apagou o catálogo.
-- A API pública `/api/menu` retornou zero lojas. A raiz e os recursos versionados foram verificados como acessíveis; a raiz mostrou o template genérico e links “Em breve”, o comportamento esperado sem lojas cadastradas.
+- A API pública `/api/menu` retornou uma loja com slug `hauer`. A raiz usa o template genérico; `/hauer` mostrou apenas o botão de cardápio, pois os demais links não estão configurados. Não altere nem remova essa loja sem solicitação.
+- A raiz e os recursos versionados foram verificados após o deploy; 19 testes passaram, incluindo regressões para o salvamento dos links e a ocultação de links vazios.
 - O push para `main` não publicou o Worker automaticamente durante o trabalho anterior. Para publicar, execute `npm run deploy:worker` com Wrangler autenticado.
 
 ## Desenvolvimento e publicação
