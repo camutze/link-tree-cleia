@@ -27,7 +27,7 @@ Leia este arquivo e o `README.md` antes de alterar o projeto. Responda ao usuár
 
 ## Estado da produção (última verificação: 2026-12-11)
 
-- Repositório: branch `main`; commit `83ae063` enviado para `origin/main`. A implementação local do login Google ainda precisa ser validada, commitada e enviada.
+- Repositório: branch `main`; commit `5a85675` enviado para `origin/main`, incluindo o login Google e `handoff.md`.
 - Worker `link-tree-cleia`, domínio `https://cleia.camutze.com` e endpoint alternativo `https://link-tree-cleia.camutze.workers.dev`.
 - D1 `la-bolaria-cardapio`, R2 `la-bolaria-cardapio`; confira IDs e bindings em `wrangler.toml`.
 - Migrations 0001–0008 aplicadas ao D1 remoto. `units`, `categories`, `products`, `admin_settings`, `login_attempts`, `admin_recovery_tokens`, `admin_credentials` e a nova `admin_google_account` estão vazias; a imagem de produto foi removida do R2. Não foi feito backup, conforme autorização.
