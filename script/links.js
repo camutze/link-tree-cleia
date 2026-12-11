@@ -138,7 +138,9 @@ function createLinkElement(link, index) {
 function renderLinks(linksData) {
   const container = document.getElementById('links');
   const fragment = document.createDocumentFragment();
-  linksData.forEach((link, i) => fragment.appendChild(createLinkElement(link, i)));
+  linksData
+    .filter((link) => typeof link.url === 'string' && link.url.trim())
+    .forEach((link, i) => fragment.appendChild(createLinkElement(link, i)));
   container.replaceChildren(fragment);
   if (window.lucide) window.lucide.createIcons();
 }

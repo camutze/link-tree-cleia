@@ -256,7 +256,8 @@ async function addCategory(event) {
 
 async function saveUnit(event) {
   event.preventDefault();
-  const form = event.currentTarget;
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) throw new Error('Formulário da loja inválido.');
   const unitId = form.dataset.unitForm;
   await adminRequest(`/api/admin/units/${encodeURIComponent(unitId)}`, {
     method: 'PUT',

@@ -13,7 +13,7 @@ Nenhuma loja ou slug vem pré-cadastrado. A raiz (`/`) mostra o Linktree genéri
 
 ## Unidades e links
 
-Todas as lojas compartilham produtos e preços. WhatsApp, localização, Instagram, Facebook, 99, iFood e Yooga são editados individualmente por loja no painel. Ao criar uma loja, o painel sugere um slug a partir do nome; ele pode ser ajustado e não pode duplicar outro endereço. Lojas ainda não criadas retornam 404. O rodapé permite acessar as outras lojas, mostra a assinatura Camutze e o acesso ao painel. Números locais de 10 ou 11 dígitos recebem o código `55` automaticamente; os demais links precisam usar HTTPS. Se um link não estiver cadastrado, aparece como “Em breve”.
+Todas as lojas compartilham produtos e preços. WhatsApp, localização, Instagram, Facebook, 99, iFood e Yooga são editados individualmente por loja no painel. Ao criar uma loja, o painel sugere um slug a partir do nome; ele pode ser ajustado e não pode duplicar outro endereço. Lojas ainda não criadas retornam 404. O rodapé permite acessar as outras lojas, mostra a assinatura Camutze e o acesso ao painel. Números locais de 10 ou 11 dígitos recebem o código `55` automaticamente; os demais links precisam usar HTTPS. Botões sem link cadastrado não são mostrados no Linktree.
 
 ## Backup do banco
 

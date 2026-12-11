@@ -8,6 +8,7 @@ Leia este arquivo e o `README.md` antes de alterar o projeto. Responda ao usuár
 - Não existem lojas ou slugs padrão no código. `/` serve o template genérico e uma loja inexistente retorna 404. Não cadastre uma loja de teste em produção sem autorização.
 - Todas as lojas usam o mesmo catálogo D1: categorias, produtos, preços e disponibilidade são compartilhados.
 - WhatsApp, localização, Instagram, Facebook, 99, iFood e Yooga são configurações individuais da loja. O Linktree passa a loja selecionada para o cardápio; não adicionar seletor de loja ao cardápio.
+- Botões públicos sem URL configurada devem ficar ocultos, não aparecer desabilitados como “Em breve”.
 - A página pública é um template único (`linktree.html`), não um HTML gerado por loja.
 
 ## Implementado
@@ -17,7 +18,7 @@ Leia este arquivo e o `README.md` antes de alterar o projeto. Responda ao usuár
 - Cardápio compartilhado com preço, fotos, disponibilidade, busca/filtros, sacola e subtotal do pedido.
 - Exportação/importação autenticada de backup JSON. Importar substitui os dados cobertos pelo backup e requer confirmação; imagens do R2 não são incluídas.
 - `cloudflare/migrations/0005_remove_default_stores.sql` remove as lojas iniciais Hauer e Água Verde.
-- Os HTMLs versionam CSS/JS nas URLs (`?v=3`) para evitar que o navegador reaproveite scripts antigos após publicação. Ao alterar esses assets, atualize a versão correspondente.
+- Os HTMLs versionam CSS/JS nas URLs (`?v=N`) para evitar que o navegador reaproveite scripts antigos após publicação. Ao alterar esses assets, atualize a versão correspondente.
 
 ## Estado da produção (última verificação: 2026-12-11)
 
