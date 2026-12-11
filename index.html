@@ -21,7 +21,7 @@
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Orbitron:wght@500;700&display=swap" rel="stylesheet" />
 
   <!-- Tailwind CSS (CDN, sem build) -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -36,6 +36,12 @@
               sageLight: '#E6EDE2',
               cream: '#FAFBF8',
               caramel: '#C89D54',
+              olive: '#688048',
+              oliveDark: '#3B4B26',
+              creamWarm: '#F5EAC8',
+              creamBorder: '#DFC99E',
+              gold: '#E3B45A',
+              goldDark: '#916E2A',
             },
           },
           fontFamily: {
@@ -53,9 +59,11 @@
   <link rel="stylesheet" href="css/style.css" />
 </head>
 
-<body class="relative min-h-screen bg-bolaria-cream font-sans text-bolaria-forest antialiased">
+<body class="relative flex min-h-screen flex-col bg-bolaria-cream font-sans text-bolaria-oliveDark antialiased">
   <!-- Faixa sálvia no topo -->
   <div class="hero-wave absolute inset-x-0 top-0 h-60 md:h-80"></div>
+  <span class="blob floaty left-[8%] top-8 h-20 w-20 bg-bolaria-gold/30" aria-hidden="true"></span>
+  <span class="blob floaty right-[12%] top-36 h-12 w-12 bg-white/25" style="animation-delay:1.2s" aria-hidden="true"></span>
   <div class="bg-dots pointer-events-none absolute inset-x-0 top-60 bottom-0 md:top-80"></div>
 
   <!-- Botão de compartilhar -->
@@ -68,7 +76,7 @@
     <i data-lucide="share-2" class="h-5 w-5"></i>
   </button>
 
-  <main class="relative z-10 mx-auto flex max-w-md md:max-w-xl lg:max-w-2xl flex-col items-center px-5 md:px-8 pb-10 md:pb-16 pt-14 md:pt-20">
+  <main class="relative z-10 mx-auto flex w-full flex-1 max-w-md md:max-w-xl lg:max-w-2xl flex-col items-center px-5 md:px-8 pb-14 md:pb-20 pt-14 md:pt-20">
     <!-- Cabeçalho / perfil -->
     <header class="flex flex-col items-center text-center">
       <div class="fade-in-up floaty rounded-full bg-white p-1.5 md:p-2 shadow-xl shadow-bolaria-forest/25">
@@ -84,16 +92,16 @@
       <h1 class="fade-in-up mt-5 md:mt-7 font-serif text-4xl md:text-5xl lg:text-6xl font-semibold text-bolaria-forest" style="animation-delay: 0.1s">
         La Bolaria
       </h1>
-      <p class="fade-in-up mt-2 md:mt-3 flex items-center gap-2 md:gap-3 text-xs md:text-sm font-semibold tracking-[0.25em] text-bolaria-caramel" style="animation-delay: 0.15s">
-        <span class="h-px w-6 md:w-10 bg-bolaria-caramel/70"></span>
+      <p class="fade-in-up mt-2 md:mt-3 flex items-center gap-2 md:gap-3 text-xs md:text-sm font-bold tracking-[0.25em] text-bolaria-goldDark" style="animation-delay: 0.15s">
+        <span class="h-px w-6 md:w-10 bg-bolaria-gold"></span>
         HAUER · CURITIBA
-        <span class="h-px w-6 md:w-10 bg-bolaria-caramel/70"></span>
+        <span class="h-px w-6 md:w-10 bg-bolaria-gold"></span>
       </p>
       <p class="fade-in-up mt-3 md:mt-4 font-serif text-base md:text-xl italic text-bolaria-forest/80" style="animation-delay: 0.2s">
         Bolo mineiro com amor e tradição!
       </p>
-      <p class="fade-in-up mt-3 inline-flex items-center gap-2 rounded-full bg-bolaria-sageLight px-4 py-1.5 text-xs md:text-sm font-medium text-bolaria-forest" style="animation-delay: 0.25s">
-        <i data-lucide="heart" class="h-3.5 w-3.5 text-bolaria-caramel" aria-hidden="true"></i>
+      <p class="fade-in-up mt-3 inline-flex items-center gap-2 rounded-full bg-bolaria-creamWarm px-4 py-1.5 text-xs md:text-sm font-semibold text-bolaria-oliveDark ring-1 ring-bolaria-creamBorder" style="animation-delay: 0.25s">
+        <i data-lucide="heart" class="h-3.5 w-3.5 fill-current text-[#B05A6A]" aria-hidden="true"></i>
         Bolo com sabor de Casa de Vó
       </p>
     </header>
@@ -101,29 +109,65 @@
     <!-- Links (renderizados por script/links.js) -->
     <nav id="links" aria-label="Links da La Bolaria" class="mt-8 md:mt-12 flex w-full flex-col gap-4 md:gap-5"></nav>
 
-    <!-- Rodapé -->
-    <footer class="fade-in-up mt-10 flex flex-col items-center gap-3 text-center" style="animation-delay: 0.8s">
-      <a
-        href="https://www.instagram.com/labolaria.hauercuritiba?dmpr=MWlqNzN0djU5YjNxMA=="
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Instagram @labolaria.hauercuritiba"
-        class="flex h-10 w-10 md:h-12 md:w-12 items-center justify-center rounded-full border border-bolaria-sage text-bolaria-forest transition hover:bg-bolaria-sage hover:text-white"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor"/></svg>
-      </a>
-      <p class="text-xs md:text-sm text-bolaria-forest/60">
-        © <span id="year"></span> La Bolaria Hauer · Curitiba/PR
-      </p>
-    </footer>
   </main>
+
+  <!-- Rodapé -->
+  <div class="sprinkles relative z-10" aria-hidden="true"></div>
+  <footer class="footer-brand relative z-10 text-white">
+    <div class="mx-auto grid max-w-6xl gap-10 px-6 py-12 md:grid-cols-3 md:px-8 md:py-16">
+      <div class="flex flex-col items-center text-center md:items-start md:text-left">
+        <img src="src/logo.png" alt="Logo La Bolaria" width="88" height="88" class="h-20 w-20 rounded-full ring-4 ring-white/20" loading="lazy" />
+        <p class="mt-4 font-serif text-2xl font-semibold">La Bolaria · Hauer</p>
+        <p class="mt-1 font-serif italic text-white/75">Bolo mineiro com amor e tradição!</p>
+        <p class="mt-3 text-sm text-white/60">Curitiba/PR</p>
+      </div>
+
+      <div class="flex flex-col items-center md:items-start">
+        <p class="text-xs font-bold uppercase tracking-[0.25em] text-bolaria-gold">Fale com a gente</p>
+        <ul class="mt-4 space-y-3 text-sm">
+          <li><a href="https://wa.me/5541984525572" target="_blank" rel="noopener noreferrer" class="footer-link"><svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.08.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35zM12.04 21.5h-.01a9.45 9.45 0 0 1-4.82-1.32l-.35-.21-3.58.94.96-3.49-.23-.36a9.43 9.43 0 0 1-1.45-5.03c0-5.22 4.25-9.47 9.48-9.47 2.53 0 4.91.99 6.7 2.78a9.41 9.41 0 0 1 2.77 6.7c0 5.22-4.25 9.47-9.47 9.47zm8.06-17.53A11.33 11.33 0 0 0 12.04.63C5.76.63.65 5.74.65 12.02c0 2.01.52 3.97 1.52 5.69L.55 23.6l6.04-1.58a11.37 11.37 0 0 0 5.44 1.39h.01c6.28 0 11.39-5.11 11.39-11.39 0-3.04-1.18-5.9-3.33-8.05z"/></svg> (41) 98452-5572</a></li>
+          <li><a href="https://www.instagram.com/labolaria.hauercuritiba?dmpr=MWlqNzN0djU5YjNxMA==" target="_blank" rel="noopener noreferrer" class="footer-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5.5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor"/></svg> @labolaria.hauercuritiba</a></li>
+          <li><a href="https://maps.app.goo.gl/7yaiewKTDXM7eFkc6" target="_blank" rel="noopener noreferrer" class="footer-link"><i data-lucide="map-pin" class="h-5 w-5" aria-hidden="true"></i> Como chegar</a></li>
+            <li><a href="pages/cardapio.html" class="footer-link"><i data-lucide="book-open" class="h-5 w-5" aria-hidden="true"></i> Cardápio</a></li>
+        </ul>
+      </div>
+
+      <div class="flex flex-col items-center md:items-start">
+        <p class="text-xs font-bold uppercase tracking-[0.25em] text-bolaria-gold">Conheça a marca</p>
+        <a href="https://labolaria.com.br/" target="_blank" rel="noopener noreferrer"
+          class="group mt-4 flex w-full max-w-sm items-center gap-4 rounded-2xl bg-white/10 p-4 ring-1 ring-white/15 transition hover:-translate-y-0.5 hover:bg-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold">
+          <span class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bolaria-gold text-bolaria-oliveDark">
+            <i data-lucide="globe" class="h-6 w-6" aria-hidden="true"></i>
+          </span>
+          <span class="min-w-0 flex-1 text-left">
+            <span class="block font-serif text-lg font-semibold">Site oficial La Bolaria</span>
+            <span class="block text-xs text-white/70">História, sabores e todas as unidades</span>
+            <span class="mt-1 block text-xs font-semibold text-bolaria-gold">labolaria.com.br</span>
+          </span>
+          <i data-lucide="arrow-up-right" class="h-5 w-5 shrink-0 text-white/60 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-white" aria-hidden="true"></i>
+        </a>
+      </div>
+    </div>
+    <div class="border-t border-white/10">
+      <div class="mx-auto flex max-w-6xl flex-col items-center gap-5 px-6 py-6 md:flex-row md:justify-between md:px-8">
+        <p class="text-center text-xs text-white/55">
+          © <span id="year"></span> La Bolaria Hauer · Curitiba/PR
+        </p>
+      <a href="https://instagram.com/camutze" target="_blank" rel="noopener noreferrer" class="dev-signature" aria-label="Desenvolvido por Camutze Solutions (Instagram)">
+        <span class="dev-signature__label">desenvolvido por</span>
+        <span class="dev-signature__name">CAMUTZE</span>
+        <span class="dev-signature__sub">SOLUTIONS</span>
+      </a>
+      </div>
+    </div>
+  </footer>
 
   <!-- Toast de feedback -->
   <div
     id="toast"
     role="status"
     aria-live="polite"
-    class="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-forest px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"
+    class="pointer-events-none fixed bottom-6 left-1/2 z-30 -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-oliveDark px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"
   ></div>
 
   <script src="script/links.js"></script>

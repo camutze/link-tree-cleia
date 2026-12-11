@@ -11,7 +11,8 @@
  *                           Links internos ('./...') abrem na mesma aba.
  *   icon      (obrigatório) Nome de um ícone Lucide (https://lucide.dev/icons)
  *                           ou uma das marcas: 'whatsapp' | 'instagram'.
- *   highlight (opcional)    true = botão em destaque (verde-sálvia escuro), para o principal.
+ *   highlight (opcional)    true = botão em destaque (verde-oliva), para o principal.
+ *   cor       (opcional)    Cor do ícone do botão, ex.: '#B05A6A'.
  */
 const linksData = [
   {
@@ -26,24 +27,28 @@ const linksData = [
     subtitle: 'Hauer · Curitiba/PR',
     url: 'https://maps.app.goo.gl/7yaiewKTDXM7eFkc6',
     icon: 'map-pin',
+    cor: '#B05A6A',
   },
   {
     title: 'Cardápio La Bolaria',
     subtitle: 'Nossos bolos mineiros · monte seu pedido',
     url: './pages/cardapio.html',
     icon: 'book-open',
+    cor: '#C9852C',
   },
   {
     title: 'La Bolaria Cardápio Natal',
     subtitle: 'Especiais da temporada',
-    url: './pages/cardapio.html?categoria=natal',
+    url: '', // TODO: colar aqui o link do cardápio de Natal
     icon: 'gift',
+    cor: '#4F86A0',
   },
   {
     title: 'Instagram',
     subtitle: '@labolaria.hauercuritiba',
     url: 'https://www.instagram.com/labolaria.hauercuritiba?dmpr=MWlqNzN0djU5YjNxMA==',
     icon: 'instagram',
+    cor: '#916E2A',
   },
 ];
 
@@ -85,23 +90,24 @@ function createLinkElement(link, index) {
   }
 
   const base =
-    'fade-in-up group flex items-center gap-4 rounded-full p-2 pr-6 md:p-3 md:pr-8 md:gap-5 transition duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel focus-visible:ring-offset-2 focus-visible:ring-offset-bolaria-cream';
+    'fade-in-up group flex items-center gap-4 rounded-full p-2 pr-6 md:p-3 md:pr-8 md:gap-5 transition duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold focus-visible:ring-offset-2 focus-visible:ring-offset-bolaria-cream';
 
   const variant = link.highlight
-    ? 'bg-bolaria-forest text-white shadow-lg shadow-bolaria-forest/30 ring-1 ring-bolaria-caramel/50 hover:-translate-y-0.5 hover:shadow-xl'
+    ? 'bg-gradient-to-r from-bolaria-olive to-bolaria-oliveDark text-white shadow-lg shadow-bolaria-olive/35 ring-1 ring-bolaria-gold/60 hover:-translate-y-0.5 hover:shadow-xl'
     : isAvailable
-      ? 'bg-white text-bolaria-forest ring-1 ring-bolaria-sage/40 shadow-sm hover:-translate-y-0.5 hover:bg-bolaria-sageLight hover:shadow-md'
-      : 'cursor-not-allowed bg-bolaria-sageLight/60 text-bolaria-forest/60';
+      ? 'link-colored bg-white text-bolaria-oliveDark ring-1 ring-black/5 shadow-sm hover:-translate-y-0.5 hover:shadow-md'
+      : 'cursor-not-allowed bg-white/60 text-bolaria-oliveDark/60 ring-1 ring-black/5';
 
   const iconWrap = link.highlight
-    ? 'bg-bolaria-sage text-white'
-    : 'bg-bolaria-sageLight text-bolaria-forest';
+    ? 'bg-bolaria-gold text-bolaria-oliveDark'
+    : 'link-icon';
 
   const trailing = isAvailable
     ? `<i data-lucide="chevron-right" class="h-5 w-5 opacity-60 transition group-hover:translate-x-1 group-hover:opacity-100" aria-hidden="true"></i>`
-    : `<span class="rounded-full bg-bolaria-caramel/15 px-3 py-1 text-[11px] md:text-xs font-semibold uppercase tracking-wide text-[#8A6A30]">Em breve</span>`;
+    : `<span class="rounded-full bg-bolaria-creamWarm px-3 py-1 text-[11px] md:text-xs font-semibold uppercase tracking-wide text-bolaria-goldDark">Em breve</span>`;
 
   el.className = `${base} ${variant}`;
+  el.style.setProperty('--link', link.cor || '#688048');
   el.style.animationDelay = `${0.3 + index * 0.08}s`;
   el.innerHTML = `
     <span class="flex h-14 w-14 md:h-16 md:w-16 shrink-0 items-center justify-center rounded-full ${iconWrap}">

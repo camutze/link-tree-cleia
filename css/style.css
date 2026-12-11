@@ -11,6 +11,14 @@
   --bolaria-caramel: #c89d54;
   --bolaria-caramel-dark: #9c7533;
 
+  /* Tons do site oficial (labolaria.com.br) */
+  --bolaria-olive: #688048;
+  --bolaria-olive-dark: #3b4b26;
+  --bolaria-cream-warm: #f5eac8;
+  --bolaria-cream-border: #dfc99e;
+  --bolaria-gold: #e3b45a;
+  --bolaria-gold-dark: #916e2a;
+
   --shadow-soft: 0 10px 30px -12px rgba(61, 82, 55, 0.25);
   --shadow-lift: 0 18px 40px -16px rgba(61, 82, 55, 0.35);
 }
@@ -54,12 +62,58 @@ body {
   background-size: 18px 18px;
 }
 
-/* Faixa sálvia com curva no topo das páginas */
+/* Faixa sálvia → oliva com curva no topo das páginas */
 .hero-wave {
   background:
-    radial-gradient(120% 80% at 50% 0%, #a8c09c 0%, var(--bolaria-sage) 55%, #86a17a 100%);
+    radial-gradient(60% 70% at 85% 10%, rgba(227, 180, 90, 0.35) 0%, transparent 60%),
+    radial-gradient(50% 60% at 10% 90%, rgba(245, 234, 200, 0.28) 0%, transparent 60%),
+    linear-gradient(160deg, #a9c19d 0%, var(--bolaria-sage) 38%, var(--bolaria-olive) 100%);
+  background-size: 140% 140%, 140% 140%, 100% 100%;
+  animation: heroGlow 14s ease-in-out infinite alternate;
   border-bottom-left-radius: 50% 18%;
   border-bottom-right-radius: 50% 18%;
+}
+@keyframes heroGlow {
+  from { background-position: 0% 0%, 100% 100%, 0 0; }
+  to   { background-position: 100% 40%, 0% 60%, 0 0; }
+}
+
+/* Bolhas decorativas no topo */
+.blob {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(2px);
+  pointer-events: none;
+}
+
+/* Faixa creme quente (como as seções do site oficial) */
+.band-cream {
+  background:
+    radial-gradient(80% 120% at 100% 0%, rgba(227, 180, 90, 0.25), transparent 60%),
+    var(--bolaria-cream-warm);
+  border-top: 1px solid var(--bolaria-cream-border);
+  border-bottom: 1px solid var(--bolaria-cream-border);
+}
+
+/* Rodapé verde-oliva escuro */
+.footer-brand {
+  background:
+    radial-gradient(70% 90% at 0% 0%, rgba(150, 176, 138, 0.35), transparent 60%),
+    radial-gradient(60% 80% at 100% 100%, rgba(227, 180, 90, 0.18), transparent 60%),
+    var(--bolaria-olive-dark);
+}
+
+/* Faixa de pontinhos coloridos (como granulado) */
+.sprinkles {
+  height: 6px;
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--bolaria-sage) 0 18px,
+    var(--bolaria-gold) 18px 36px,
+    var(--bolaria-olive) 36px 54px,
+    #b05a6a 54px 72px,
+    var(--bolaria-cream-border) 72px 90px
+  );
 }
 
 /* Linha decorativa com pontas (como na logo) */
@@ -128,12 +182,34 @@ body {
   transform: scale(1.06) rotate(-2deg);
 }
 
-/* Chip de filtro ativo */
+/* Chips de filtro: cada categoria com sua cor (--chip) */
+.chip {
+  --chip: var(--bolaria-olive);
+  color: var(--chip);
+  border-color: color-mix(in srgb, var(--chip) 35%, transparent);
+}
+.chip:hover {
+  border-color: var(--chip);
+  background: color-mix(in srgb, var(--chip) 8%, white);
+}
+.chip .chip-count {
+  background: color-mix(in srgb, var(--chip) 14%, white);
+  color: var(--chip);
+}
 .chip[aria-pressed='true'] {
-  background: var(--bolaria-forest);
+  background: var(--chip);
   color: var(--bolaria-white);
-  border-color: var(--bolaria-forest);
-  box-shadow: 0 8px 20px -10px rgba(61, 82, 55, 0.6);
+  border-color: var(--chip);
+  box-shadow: 0 10px 22px -10px color-mix(in srgb, var(--chip) 80%, transparent);
+}
+.chip[aria-pressed='true'] .chip-count {
+  background: rgba(255, 255, 255, 0.25);
+  color: var(--bolaria-white);
+}
+
+/* Faixa colorida entre a ilustração e o texto do card */
+.card-accent {
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 40%, var(--bolaria-gold)));
 }
 
 /* Gaveta da sacola */
@@ -156,6 +232,68 @@ body {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .fade-in-up { animation: none; opacity: 1; }
-  .floaty, .fade-in-up.floaty, .steam, .pop { animation: none; opacity: 1; }
+  .floaty, .fade-in-up.floaty, .steam, .pop, .hero-wave { animation: none; opacity: 1; }
   .menu-card, .menu-card .cake-art, .drawer, .backdrop { transition: none; }
+}
+
+/* Links do rodapé */
+.footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: rgba(255, 255, 255, 0.85);
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+.footer-link:hover {
+  color: var(--bolaria-gold);
+  transform: translateX(2px);
+}
+
+/* Botões da página inicial: cada um com sua cor (--link) */
+.link-icon {
+  background: color-mix(in srgb, var(--link) 14%, white);
+  color: var(--link);
+  transition: background 0.2s ease, color 0.2s ease;
+}
+.link-colored:hover {
+  background: color-mix(in srgb, var(--link) 7%, white);
+}
+.link-colored:hover .link-icon {
+  background: var(--link);
+  color: #fff;
+}
+
+/* Assinatura do desenvolvedor */
+.dev-signature {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: 'Orbitron', sans-serif;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.75);
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+.dev-signature:hover {
+  color: #fff;
+  transform: translateY(-1px);
+}
+.dev-signature__label {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-size: 0.7rem;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+  opacity: 0.8;
+}
+.dev-signature__name {
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-style: italic;
+  letter-spacing: 0.08em;
+}
+.dev-signature__sub {
+  font-size: 0.55rem;
+  font-weight: 500;
+  letter-spacing: 0.42em;
+  margin-top: 0.2rem;
+  padding-left: 0.42em;
 }
