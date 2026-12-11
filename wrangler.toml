@@ -1,0 +1,22 @@
+name = "link-tree-cleia"
+main = "cloudflare/worker.mjs"
+compatibility_date = "2026-12-11"
+workers_dev = true
+
+[assets]
+directory = "."
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/media/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "la-bolaria-cardapio"
+database_id = "6b595ff9-5a6d-4e2a-882f-fbf772fe08b7"
+migrations_dir = "cloudflare/migrations"
+
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "la-bolaria-cardapio"
+
+[vars]
+ALLOWED_ORIGINS = "https://cleia.camutze.com,https://camutze.github.io,http://localhost:8000,http://127.0.0.1:8000"

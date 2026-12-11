@@ -24,7 +24,7 @@
 
 const WHATSAPP_NUMERO = '5541984525572';
 
-const categorias = [
+let categorias = [
   { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
   { id: 'bolos', nome: 'Nossos Bolos', icone: 'cake', forma: 'bolo', cor: '#688048',
     descricao: 'Bolos caseiros com aquele toque mineiro, do jeitinho da casa de vó.' },
@@ -43,7 +43,7 @@ const categorias = [
   { id: 'pudins', nome: 'Pudins', icone: 'circle-dot', forma: 'pudim', cor: '#A0522D' },
 ];
 
-const bolos = [
+let bolos = [
   // ---------- Nossos Bolos ----------
   { nome: 'Bolo de Cenoura', categoria: 'bolos', tags: ['Clássico'] },
   { nome: 'Bolo de Cenoura com Gotas de Chocolate', categoria: 'bolos' },
@@ -245,6 +245,11 @@ bolos.forEach((b, i) => {
   b.arte.fundo = b.arte.fundo || clarear(corBase, 0.78);
   b.seed = i * 13 + 5;
 });
+
+window.LABOLARIA_DEFAULT_MENU = {
+  categories: categorias.filter((category) => category.id !== 'todos').map((category) => ({ ...category })),
+  products: bolos.map((product) => ({ ...product, tags: [...(product.tags || [])], arte: { ...product.arte } })),
+};
 
 const state = {
   categoria: 'todos',
@@ -523,8 +528,8 @@ function renderChips() {
       const total = c.id === 'todos' ? bolos.length : bolos.filter((b) => b.categoria === c.id).length;
       return `
         <button type="button" class="chip flex shrink-0 items-center gap-2 rounded-full border bg-white px-4 py-2 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold"
-          style="--chip:${c.cor}" data-categoria="${c.id}" aria-pressed="${state.categoria === c.id}">
-          <i data-lucide="${c.icone}" class="h-4 w-4" aria-hidden="true"></i>
+          style="--chip:${c.cor}" data-categoria="${escapeHtml(c.id)}" aria-pressed="${state.categoria === c.id}">
+          <i data-lucide="${escapeHtml(c.icone)}" class="h-4 w-4" aria-hidden="true"></i>
           ${escapeHtml(c.nome)}
           <span class="chip-count rounded-full px-2 text-[11px] font-bold">${total}</span>
         </button>`;
@@ -591,9 +596,12 @@ function cardHtml(bolo, index) {
           <h3 class="mt-1 font-serif text-xl font-semibold leading-snug text-bolaria-oliveDark">${escapeHtml(bolo.nome)}</h3>
           ${bolo.descricao ? `<p class="mt-1.5 text-sm leading-relaxed text-bolaria-forest/70">${escapeHtml(bolo.descricao)}</p>` : ''}
         </div>
-        <div class="mt-auto flex items-center justify-between gap-3 pt-1">
-          <span class="text-xs font-medium text-bolaria-forest/55">Valor sob consulta</span>
-          <div data-action="${bolo.id}">${actionHtml(bolo)}</div>
+        <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span class="text-sm font-semibold text-bolaria-oliveDark">${bolo.preco == null ? 'Valor sob consulta' : formatCurrency(bolo.preco)}</span>
+          <div class="flex flex-wrap items-center gap-2">
+            ${bolo.ifoodUrl ? `<a href="${escapeHtml(bolo.ifoodUrl)}" target="_blank" rel="noopener noreferrer" class="rounded-full border border-bolaria-olive px-3 py-2 text-xs font-semibold text-bolaria-olive transition hover:bg-bolaria-olive hover:text-white">Pedir no iFood</a>` : ''}
+            <div data-action="${bolo.id}">${actionHtml(bolo)}</div>
+          </div>
         </div>
       </div>
     </article>`;
@@ -602,7 +610,7 @@ function cardHtml(bolo, index) {
 function sectionHeaderHtml(cat, primeira) {
   return `
     <div class="col-span-full ${primeira ? '' : 'mt-8'} flex items-end gap-4 border-b-2 pb-3" style="border-color:${cat.cor}40">
-      <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-md" style="background:${cat.cor}"><i data-lucide="${cat.icone}" class="h-5 w-5" aria-hidden="true"></i></span>
+      <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-md" style="background:${cat.cor}"><i data-lucide="${escapeHtml(cat.icone)}" class="h-5 w-5" aria-hidden="true"></i></span>
       <div>
         <h2 class="font-serif text-2xl font-semibold leading-tight md:text-3xl" style="color:${cat.cor}">${escapeHtml(cat.nome)}</h2>
         ${cat.descricao ? `<p class="mt-0.5 text-sm text-bolaria-forest/65">${escapeHtml(cat.descricao)}</p>` : ''}
@@ -633,6 +641,58 @@ function renderGrid() {
     (state.categoria !== 'todos' ? ` em ${cat.nome}` : '') +
     (state.busca.trim() ? ` para “${state.busca.trim()}”` : '');
   refreshIcons();
+}
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+}
+
+async function loadRemoteMenu() {
+  const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
+  if (!apiUrl) return;
+
+  const status = $('#menu-status');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${apiUrl}/api/menu`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`O servidor respondeu ${response.status}.`);
+    const menu = await response.json();
+    if (!Array.isArray(menu.categories) || !Array.isArray(menu.products)
+      || (!menu.categories.length && !menu.products.length)) {
+      status.textContent = 'O painel ainda não publicou o cardápio; exibindo o catálogo inicial.';
+      status.classList.remove('hidden');
+      return;
+    }
+
+    categorias = [
+      { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
+      ...menu.categories,
+    ];
+    bolos = menu.products.map((product, index) => {
+      const normalized = {
+        ...product,
+        arte: arteAutomatica({
+          nome: product.nome,
+          categoria: product.categoria,
+          arte: product.arte || {},
+        }),
+        seed: index * 13 + 5,
+      };
+      const corBase = normalized.arte.cobertura && !/^#FFF/i.test(normalized.arte.cobertura)
+        ? normalized.arte.cobertura
+        : normalized.arte.massa;
+      normalized.arte.fundo = normalized.arte.fundo || clarear(corBase, 0.78);
+      return normalized;
+    });
+    state.sacola = loadBag();
+  } catch (error) {
+    console.error('Não foi possível carregar o cardápio atualizado.', error);
+    status.textContent = 'Não foi possível carregar o cardápio atualizado. Exibindo o catálogo inicial.';
+    status.classList.remove('hidden');
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function updateCardAction(id) {
@@ -681,6 +741,7 @@ function renderBag() {
             <div class="min-w-0 flex-1">
               <p class="line-clamp-2 font-serif font-semibold leading-tight text-bolaria-oliveDark">${escapeHtml(b.nome)}</p>
               <p class="mt-0.5 text-xs font-semibold" style="color:${cat?.cor}">${escapeHtml(cat?.nome || '')}</p>
+              <p class="mt-0.5 text-xs text-bolaria-forest/60">${b.preco == null ? 'Valor sob consulta' : `${formatCurrency(b.preco)} cada`}</p>
             </div>
             <div class="flex items-center gap-1 rounded-full bg-bolaria-creamWarm p-1">
               <button type="button" data-dec="${id}" class="flex h-8 w-8 items-center justify-center rounded-full bg-white text-bolaria-oliveDark hover:bg-bolaria-oliveDark hover:text-white" aria-label="Diminuir ${escapeHtml(b.nome)}">
@@ -700,18 +761,25 @@ function renderBag() {
 }
 
 function buildWhatsAppUrl() {
-  const linhas = Object.entries(state.sacola).map(([id, qtd]) => {
+  const items = Object.entries(state.sacola).map(([id, qtd]) => {
     const b = bolos.find((x) => x.id === id);
-    return `• ${qtd}x ${b.nome}`;
+    return { product: b, quantity: qtd };
   });
+  const linhas = items.map(({ product, quantity }) =>
+    `• ${quantity}x ${product.nome}${product.preco == null ? '' : ` — ${formatCurrency(product.preco)} cada`}`
+  );
+  const total = items.every(({ product }) => product.preco != null)
+    ? items.reduce((sum, { product, quantity }) => sum + product.preco * quantity, 0)
+    : null;
   const obs = $('#bag-notes').value.trim();
   const msg = [
     'Olá! Vim pelo cardápio online da La Bolaria Hauer e gostaria de encomendar:',
     '',
     ...linhas,
+    ...(total == null ? [] : ['', `Total informado: ${formatCurrency(total)}`]),
     ...(obs ? ['', `Observações: ${obs}`] : []),
     '',
-    'Poderia me informar os valores e a disponibilidade? 😊',
+    total == null ? 'Poderia me informar os valores e a disponibilidade? 😊' : 'Poderia confirmar a disponibilidade? 😊',
   ].join('\n');
   return `https://wa.me/${WHATSAPP_NUMERO}?text=${encodeURIComponent(msg)}`;
 }
@@ -825,11 +893,19 @@ function bindEvents() {
 }
 
 /* ---------- Inicialização ---------- */
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  if (!$('#grid')) return;
   const param = new URLSearchParams(window.location.search).get('categoria');
   if (param && categorias.some((c) => c.id === param)) state.categoria = param;
 
   $('#year').textContent = new Date().getFullYear();
+  await loadRemoteMenu();
+  if (!categorias.some((category) => category.id === state.categoria)) {
+    state.categoria = 'todos';
+    const url = new URL(window.location.href);
+    url.searchParams.delete('categoria');
+    history.replaceState(null, '', url);
+  }
   renderChips();
   renderGrid();
   renderBag();

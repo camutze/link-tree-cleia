@@ -69,12 +69,19 @@ Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (texto
 .
 ├── index.html            # Página inicial (links) com a paleta verde-sálvia
 ├── pages/
+│   ├── admin.html        # Painel administrativo com login
 │   └── cardapio.html     # Cardápio interativo (busca, filtros, pedido pelo WhatsApp)
 ├── css/
 │   └── style.css         # Variáveis de cor, scrollbar, animações e estilos compartilhados
 ├── script/
 │   ├── links.js          # Array linksData e botões da página inicial
-│   └── cardapio.js       # Base de dados dos bolos (sem preços), filtros, busca e sacola
+│   ├── cardapio.js       # Catálogo inicial, filtros, busca e sacola
+│   ├── admin.js          # Login e operações do painel administrativo
+│   └── config.js         # URL pública da API Cloudflare
+├── cloudflare/
+│   ├── worker.mjs        # API, autenticação e acesso ao D1/R2
+│   └── migrations/       # Esquema do banco D1
+├── wrangler.toml         # Configuração de deploy Cloudflare
 ├── src/
 │   └── logo.png          # Logo circular verde-sálvia (fundo transparente)
 ├── favicon.ico           # Favicons com o bolo da logo sobre o verde-sálvia
@@ -89,10 +96,12 @@ Fontes: **Playfair Display** (títulos, serifada) e **Plus Jakarta Sans** (texto
 - **Busca** por nome, descrição ou selo, ignorando acentos ("fuba" encontra "Fubá").
 - **Sabores do cardápio oficial** da marca, em 8 categorias: Nossos Bolos, Piscininha, Bolo no Pote, Molhadinhos, Tortas, Broas, Fit & Diet e Pudins.
 - **Filtros por categoria**, cada uma com sua cor. O filtro fica na URL: `pages/cardapio.html?categoria=pote` abre direto nos bolos no pote.
-- **Montar pedido:** o cliente adiciona sabores e quantidades, e a sacola fica salva no navegador. Ao enviar, abre o WhatsApp com a lista pronta e as observações. Os **valores não aparecem** na página: são combinados pelo WhatsApp.
+- **Montar pedido:** o cliente adiciona sabores e quantidades, e a sacola fica salva no navegador. Ao enviar, abre o WhatsApp com a lista pronta e as observações. O preço aparece nos produtos em que foi cadastrado; produtos sem preço continuam como **"Valor sob consulta"**.
 - Cards sem foto mostram uma **ilustração** no formato da categoria (bolo, piscininha, pote, torta, broa, pudim) com as cores do sabor, deduzidas pelo nome (ex.: "Cenoura com Brigadeiro" → massa laranja, calda de chocolate). Para usar foto real, preencha o campo `imagem`; para ajustar cores, use o campo `arte`.
 
-Para editar, mexa no array `bolos` no início de `script/cardapio.js`:
+O catálogo publicado é gerenciado pelo painel em `pages/admin.html`. Depois de configurar e publicar o backend Cloudflare, entre no painel para cadastrar categorias, produtos, preços, fotos, disponibilidade e links do iFood. No primeiro acesso, o painel cadastra automaticamente os 84 produtos e categorias que já existem no site, prontos para edição.
+
+Até configurar o backend, a página continua exibindo o catálogo estático inicial. Esse conteúdo de demonstração fica nos arrays `categorias` e `bolos` no início de `script/cardapio.js`:
 
 ```js
 {
@@ -102,9 +111,37 @@ Para editar, mexa no array `bolos` no início de `script/cardapio.js`:
   tags: ['Clássico'],                 // opcional
   imagem: '../src/bolos/cenoura.jpg', // opcional
   arte: { massa: '#E8893A', cobertura: '#4A2A1A' }, // opcional: força as cores
+  preco: 30,                          // opcional; exibe o preço em reais
+  ifoodUrl: 'https://www.ifood.com.br/...', // opcional
   disponivel: true,                   // false = "Indisponível"
 },
 ```
+
+---
+
+## ☁️ Painel e armazenamento Cloudflare
+
+O site e a API usam o Worker Cloudflare `link-tree-cleia`, publicado em `https://cleia.camutze.com`. O deploy conectado ao GitHub acompanha a branch `main`; cada push publica juntos os arquivos do site e o backend. O backend usa D1 para os dados do menu e R2 para as fotos. O painel fica em `pages/admin.html`; os segredos de acesso ficam nas configurações secretas do Worker, nunca no JavaScript do site.
+
+Para preparar ou recriar o backend:
+
+1. Crie os recursos D1 `la-bolaria-cardapio` e R2 `la-bolaria-cardapio`. O `database_id` do D1 fica em `wrangler.toml`; o bucket R2 é associado pelo nome.
+2. Aplique a migração do banco:
+   ```bash
+   npx wrangler d1 migrations apply la-bolaria-cardapio --remote
+   ```
+3. Em **Workers & Pages → link-tree-cleia → Settings → Variables and Secrets**, cadastre:
+   - `ADMIN_USERNAME`
+   - `ADMIN_PASSWORD` (mínimo 12 caracteres)
+   - `SESSION_SECRET` (segredo aleatório com pelo menos 32 caracteres)
+
+   Não compartilhe esses valores no chat nem os salve no repositório.
+4. Faça push na branch `main`; o deploy conectado publica o Worker e os arquivos estáticos. Para publicar manualmente:
+   ```bash
+   npm run deploy:worker
+   ```
+
+O painel aceita fotos JPG, PNG ou WebP de até 5 MB. R2 inclui cotas mensais gratuitas e cobra excedentes conforme o uso; acompanhe o consumo no painel Cloudflare. Se o site usar outro domínio/origem, inclua essa origem em `ALLOWED_ORIGINS`.
 
 ---
 

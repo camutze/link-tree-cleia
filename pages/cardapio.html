@@ -65,13 +65,20 @@
         <span class="hidden font-serif text-lg sm:inline">La Bolaria</span>
       </a>
 
-      <button type="button" data-open-bag
-        class="relative flex items-center gap-2 rounded-full bg-bolaria-olive px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-bolaria-olive/30 transition hover:bg-bolaria-oliveDark focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel focus-visible:ring-offset-2"
-        aria-label="Abrir meu pedido">
-        <i data-lucide="shopping-bag" class="h-4 w-4" aria-hidden="true"></i>
-        <span class="hidden sm:inline">Meu pedido</span>
-        <span data-bag-count class="hidden absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-bolaria-gold px-1.5 text-xs font-bold text-bolaria-oliveDark ring-2 ring-bolaria-cream">0</span>
-      </button>
+      <div class="flex items-center gap-2">
+        <a href="admin.html" title="Acessar administração do cardápio"
+          class="flex h-11 w-11 items-center justify-center rounded-full border border-bolaria-sage/40 bg-white text-bolaria-oliveDark transition hover:bg-bolaria-sageLight focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel"
+          aria-label="Acessar administração do cardápio">
+          <i data-lucide="lock-keyhole" class="h-4 w-4" aria-hidden="true"></i>
+        </a>
+        <button type="button" data-open-bag
+          class="relative flex items-center gap-2 rounded-full bg-bolaria-olive px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-bolaria-olive/30 transition hover:bg-bolaria-oliveDark focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-caramel focus-visible:ring-offset-2"
+          aria-label="Abrir meu pedido">
+          <i data-lucide="shopping-bag" class="h-4 w-4" aria-hidden="true"></i>
+          <span class="hidden sm:inline">Meu pedido</span>
+          <span data-bag-count class="hidden absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-bolaria-gold px-1.5 text-xs font-bold text-bolaria-oliveDark ring-2 ring-bolaria-cream">0</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -117,6 +124,7 @@
     </section>
 
     <p id="result-info" class="mt-4 text-sm font-medium text-bolaria-forest/60" aria-live="polite"></p>
+    <p id="menu-status" class="hidden mt-3 rounded-2xl bg-bolaria-creamWarm px-4 py-3 text-sm text-bolaria-oliveDark" role="status"></p>
 
     <!-- Grade de bolos -->
     <div id="grid" class="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 md:gap-6"></div>
@@ -250,6 +258,7 @@
   <div id="toast" role="status" aria-live="polite"
     class="pointer-events-none fixed left-1/2 top-20 z-[60] -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-oliveDark px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"></div>
 
+  <script src="../script/config.js"></script>
   <script src="../script/cardapio.js"></script>
 </body>
 </html>

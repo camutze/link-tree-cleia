@@ -1,0 +1,12 @@
+{
+  "name": "link-tree-cleia",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "deploy:worker": "wrangler deploy",
+    "db:migrate:remote": "wrangler d1 migrations apply la-bolaria-cardapio --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
