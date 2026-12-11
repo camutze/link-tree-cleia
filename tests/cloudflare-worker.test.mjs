@@ -3,27 +3,38 @@ import assert from 'node:assert/strict';
 import worker from '../cloudflare/worker.mjs';
 
 class MockDatabase {
-  constructor(recentLoginAttempts = 0, catalogCounts = { products: 0, categories: 0 }) {
+  constructor(recentLoginAttempts = 0, catalogCounts = { products: 0, categories: 0 }, defaultSeeded = false) {
     this.recentLoginAttempts = recentLoginAttempts;
     this.catalogCounts = catalogCounts;
+    this.defaultSeeded = defaultSeeded;
     this.batchLength = 0;
+    this.units = [
+      { id: 'hauer', name: 'Hauer', whatsapp: '5541984525572' },
+      { id: 'agua-verde', name: 'Água Verde', whatsapp: '' },
+    ];
+    this.lastBindings = [];
   }
 
   prepare(query) {
     const database = this;
+    let values = [];
     return {
-      bind() {
+      bind(...bindings) {
+        values = bindings;
         return this;
       },
       async all() {
+        if (query.includes('FROM units')) return { results: database.units };
         return { results: [] };
       },
       async first() {
         if (query.includes('login_attempts')) return { count: database.recentLoginAttempts };
+        if (query.includes('admin_settings')) return database.defaultSeeded ? { value: '1' } : null;
         if (query.includes('AS products')) return database.catalogCounts;
         return null;
       },
       async run() {
+        database.lastBindings = values;
         return { meta: { changes: 1 } };
       },
     };
@@ -31,7 +42,8 @@ class MockDatabase {
 
   async batch(statements) {
     this.batchLength = statements.length;
-    return [];
+    this.defaultSeeded = true;
+    return statements.map(() => ({ meta: { changes: 1 } }));
   }
 }
 
@@ -65,7 +77,14 @@ test('public menu responds with categories and products from D1', async () => {
 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
-  assert.deepEqual(await response.json(), { categories: [], products: [] });
+  assert.deepEqual(await response.json(), {
+    categories: [],
+    products: [],
+    units: [
+      { id: 'hauer', nome: 'Hauer', whatsapp: '5541984525572' },
+      { id: 'agua-verde', nome: 'Água Verde', whatsapp: '' },
+    ],
+  });
 });
 
 test('menu image links use the public R2 media route', async () => {
@@ -169,24 +188,55 @@ test('empty catalogs can be initialized with products and categories', async () 
   }), env);
 
   assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), { ok: true, imported: 1 });
-  assert.equal(env.DB.batchLength, 2);
+  assert.deepEqual(await response.json(), { ok: true, imported: 1, alreadyImported: false });
+  assert.equal(env.DB.batchLength, 3);
 });
 
-test('catalog initialization is rejected if the database is not empty', async () => {
-  const env = createEnv({ DB: new MockDatabase(0, { products: 0, categories: 1 }) });
+test('default catalog imports into a partially populated database only once', async () => {
+  const env = createEnv({ DB: new MockDatabase(0, { products: 1, categories: 1 }) });
   const token = await login(env);
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/seed', {
-    method: 'POST',
+  const request = () => worker.fetch(new Request('https://api.example.workers.dev/api/admin/seed', {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        categories: [{ id: 'bolos', nome: 'Bolos' }],
+        products: [{ nome: 'Bolo de Cenoura', categoria: 'bolos' }],
+      }),
+    }), env);
+
+  const imported = await request();
+  assert.equal(imported.status, 201);
+  assert.deepEqual(await imported.json(), { ok: true, imported: 1, alreadyImported: false });
+  const repeated = await request();
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(await repeated.json(), { ok: true, imported: 0, alreadyImported: true });
+  assert.equal(env.DB.batchLength, 3);
+});
+
+test('unit WhatsApp updates normalize local Brazilian numbers and reject invalid values', async () => {
+  const env = createEnv();
+  const token = await login(env);
+  const update = (whatsapp) => worker.fetch(new Request('https://api.example.workers.dev/api/admin/units/agua-verde', {
+    method: 'PUT',
     headers: {
       Origin: origin,
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ categories: [], products: [] }),
+    body: JSON.stringify({ whatsapp }),
   }), env);
 
-  assert.equal(response.status, 409);
+  const invalid = await update('123');
+  assert.equal(invalid.status, 400);
+  const nonNumeric = await update('número inválido');
+  assert.equal(nonNumeric.status, 400);
+  const valid = await update('(41) 99999-1234');
+  assert.equal(valid.status, 200);
+  assert.deepEqual(env.DB.lastBindings, ['5541999991234', 'agua-verde']);
 });
 
 test('authenticated image uploads are stored in R2 and return a public URL', async () => {

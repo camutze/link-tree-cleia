@@ -126,9 +126,10 @@ function productForClient(row, apiOrigin) {
 }
 
 async function getMenu(env, apiOrigin) {
-  const [categoryResult, productResult] = await Promise.all([
+  const [categoryResult, productResult, unitResult] = await Promise.all([
     env.DB.prepare('SELECT id, name, icon, shape, color, description, position FROM categories ORDER BY position, name').all(),
     env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
+    env.DB.prepare('SELECT id, name, whatsapp FROM units ORDER BY position, name').all(),
   ]);
   return {
     categories: (categoryResult.results || []).map((row) => ({
@@ -140,6 +141,11 @@ async function getMenu(env, apiOrigin) {
       descricao: row.description,
     })),
     products: (productResult.results || []).map((row) => productForClient(row, apiOrigin)),
+    units: (unitResult.results || []).map((row) => ({
+      id: row.id,
+      nome: row.name,
+      whatsapp: row.whatsapp,
+    })),
   };
 }
 
@@ -226,14 +232,15 @@ async function handleAdmin(request, env, url, origin) {
   if (url.pathname === '/api/admin/seed' && request.method === 'POST') {
     const body = await readJson(request);
     if (!body || !Array.isArray(body.categories) || !Array.isArray(body.products)
+      || !body.categories.length || !body.products.length
       || body.categories.length > 30 || body.products.length > 500) {
       return responseJson({ error: 'Catálogo inicial inválido.' }, 400, origin);
     }
-    const existing = await env.DB.prepare(
-      'SELECT (SELECT COUNT(*) FROM products) AS products, (SELECT COUNT(*) FROM categories) AS categories',
-    ).first();
-    if (existing?.products || existing?.categories) {
-      return responseJson({ error: 'O catálogo já foi iniciado.' }, 409, origin);
+    const alreadySeeded = await env.DB.prepare(
+      'SELECT value FROM admin_settings WHERE key = ?',
+    ).bind('default_catalog_imported').first();
+    if (alreadySeeded) {
+      return responseJson({ ok: true, imported: 0, alreadyImported: true }, 200, origin);
     }
 
     const categories = body.categories.filter((category) => category?.id !== 'todos');
@@ -241,8 +248,15 @@ async function handleAdmin(request, env, url, origin) {
       || typeof category.nome !== 'string' || !category.nome.trim() || category.nome.length > 80)) {
       return responseJson({ error: 'Uma ou mais categorias padrão são inválidas.' }, 400, origin);
     }
+    const categoryIds = new Set(categories.map((category) => category.id));
+    if (categoryIds.size !== categories.length || body.products.some((product) =>
+      !product || typeof product.nome !== 'string' || !product.nome.trim()
+      || product.nome.length > 120 || !categoryIds.has(product.categoria))) {
+      return responseJson({ error: 'Um ou mais produtos padrão são inválidos.' }, 400, origin);
+    }
+
     const statements = categories.map((category, index) => env.DB.prepare(
-      'INSERT INTO categories (id, name, icon, shape, color, description, position) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO categories (id, name, icon, shape, color, description, position) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
     ).bind(
       category.id,
       String(category.nome || '').trim().slice(0, 80),
@@ -253,11 +267,8 @@ async function handleAdmin(request, env, url, origin) {
       index,
     ));
     for (const [index, product] of body.products.entries()) {
-      if (!product || typeof product.nome !== 'string' || typeof product.categoria !== 'string') {
-        return responseJson({ error: 'Um ou mais produtos padrão são inválidos.' }, 400, origin);
-      }
       statements.push(env.DB.prepare(
-        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM categories WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM products WHERE category_id = ? AND lower(name) = lower(?))',
       ).bind(
         crypto.randomUUID(),
         product.categoria,
@@ -270,10 +281,41 @@ async function handleAdmin(request, env, url, origin) {
         product.disponivel === false ? 0 : 1,
         index,
         JSON.stringify(product.arte || {}),
+        product.categoria,
+        product.categoria,
+        product.nome.trim(),
       ));
     }
-    await env.DB.batch(statements);
-    return responseJson({ ok: true, imported: body.products.length }, 201, origin);
+    statements.push(env.DB.prepare(
+      'INSERT INTO admin_settings (key, value) VALUES (?, ?)',
+    ).bind('default_catalog_imported', '1'));
+    const results = await env.DB.batch(statements);
+    const imported = (results || [])
+      .slice(categories.length, categories.length + body.products.length)
+      .reduce((count, result) => count + (result.meta?.changes || 0), 0);
+    return responseJson({ ok: true, imported, alreadyImported: false }, 201, origin);
+  }
+
+  const unitMatch = url.pathname.match(/^\/api\/admin\/units\/(hauer|agua-verde)$/);
+  if (unitMatch && request.method === 'PUT') {
+    const body = await readJson(request);
+    if (!body || typeof body.whatsapp !== 'string') {
+      return responseJson({ error: 'Informe um número de WhatsApp válido.' }, 400, origin);
+    }
+    const submittedNumber = body.whatsapp.trim();
+    let whatsapp = submittedNumber.replace(/\D/g, '');
+    if (submittedNumber && !whatsapp) {
+      return responseJson({ error: 'Informe um número de WhatsApp válido.' }, 400, origin);
+    }
+    if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = `55${whatsapp}`;
+    if (whatsapp && !/^[1-9]\d{9,14}$/.test(whatsapp)) {
+      return responseJson({ error: 'O número deve ter de 10 a 15 dígitos, incluindo o código do país.' }, 400, origin);
+    }
+    const result = await env.DB.prepare('UPDATE units SET whatsapp = ? WHERE id = ?')
+      .bind(whatsapp, unitMatch[1])
+      .run();
+    if (!result.meta?.changes) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
+    return responseJson({ ok: true }, 200, origin);
   }
 
   if (url.pathname === '/api/admin/categories' && request.method === 'POST') {

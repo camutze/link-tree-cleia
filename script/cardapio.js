@@ -1,8 +1,8 @@
 /**
- * La Bolaria Hauer · Curitiba — Cardápio interativo
+ * La Bolaria · Cardápio compartilhado entre Hauer e Água Verde
  *
- * Para editar o cardápio, mexa SOMENTE nos arrays `categorias` e `bolos` abaixo.
- * A página é montada automaticamente, na mesma ordem dos arrays.
+ * Os arrays `categorias` e `bolos` abaixo são o catálogo local de fallback.
+ * O catálogo publicado é carregado da API e editado pelo painel administrativo.
  * Sabores baseados no cardápio oficial da marca (https://labolaria.com.br/).
  *
  * Campos de cada bolo:
@@ -21,8 +21,6 @@
  *   id, nome, icone (Lucide), forma (desenho: bolo | pote | piscininha | torta | broa | pudim),
  *   cor (destaque do filtro e do título da seção), descricao (opcional).
  */
-
-const WHATSAPP_NUMERO = '5541984525572';
 
 let categorias = [
   { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
@@ -150,6 +148,16 @@ let bolos = [
 /* ------------------------------------------------------------------ */
 
 const STORAGE_KEY = 'labolaria-hauer:sacola';
+const DEFAULT_UNITS = [
+  { id: 'hauer', nome: 'Hauer', whatsapp: '5541984525572' },
+  { id: 'agua-verde', nome: 'Água Verde', whatsapp: '' },
+];
+let unidades = DEFAULT_UNITS.map((unit) => ({ ...unit }));
+
+function requestedUnitId() {
+  const unitId = new URLSearchParams(window.location.search).get('unidade');
+  return ['hauer', 'agua-verde'].includes(unitId) ? unitId : 'hauer';
+}
 
 /** Remove acentos e caixa ("Fubá" → "fuba"). */
 function normalize(text) {
@@ -255,6 +263,7 @@ const state = {
   categoria: 'todos',
   busca: '',
   sacola: loadBag(), // { [id]: quantidade }
+  unidadeId: requestedUnitId(),
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -647,6 +656,59 @@ function formatCurrency(value) {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 }
 
+function unidadeAtiva() {
+  return unidades.find((unit) => unit.id === state.unidadeId) || unidades[0];
+}
+
+function formatPhone(number) {
+  if (number.length === 13 && number.startsWith('55')) {
+    return `+55 (${number.slice(2, 4)}) ${number.slice(4, 9)}-${number.slice(9)}`;
+  }
+  if (number.length === 12 && number.startsWith('55')) {
+    return `+55 (${number.slice(2, 4)}) ${number.slice(4, 8)}-${number.slice(8)}`;
+  }
+  if (number.length === 11) return `(${number.slice(0, 2)}) ${number.slice(2, 7)}-${number.slice(7)}`;
+  if (number.length === 10) return `(${number.slice(0, 2)}) ${number.slice(2, 6)}-${number.slice(6)}`;
+  return number ? `+${number}` : '';
+}
+
+function renderUnitDetails() {
+  const unit = unidadeAtiva();
+  const number = unit.whatsapp || '';
+  $('#unit-heading').textContent = `${unit.nome} · Curitiba`;
+  document.querySelectorAll('[data-unit-name]').forEach((element) => {
+    element.textContent = unit.nome;
+  });
+
+  const contactLink = $('#contact-whatsapp');
+  contactLink.href = number
+    ? `https://wa.me/${number}?text=${encodeURIComponent(`Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de tirar uma dúvida.`)}`
+    : '#';
+  contactLink.setAttribute('aria-disabled', String(!number));
+  contactLink.classList.toggle('pointer-events-none', !number);
+  contactLink.classList.toggle('opacity-60', !number);
+
+  const footerLink = $('#footer-whatsapp');
+  footerLink.href = number ? `https://wa.me/${number}` : '#';
+  footerLink.setAttribute('aria-disabled', String(!number));
+  footerLink.classList.toggle('pointer-events-none', !number);
+  footerLink.classList.toggle('opacity-60', !number);
+  footerLink.querySelector('[data-whatsapp-label]').textContent = number
+    ? formatPhone(number)
+    : 'WhatsApp não cadastrado';
+  $('#unit-whatsapp-status').textContent = number
+    ? ''
+    : `O WhatsApp da unidade ${unit.nome} ainda não foi cadastrado. Entre em contato com a La Bolaria por outro canal.`;
+  $('#unit-whatsapp-status').classList.toggle('hidden', Boolean(number));
+  const sendButton = $('#bag-send');
+  sendButton.disabled = !number;
+  sendButton.classList.toggle('cursor-not-allowed', !number);
+  sendButton.classList.toggle('opacity-60', !number);
+  $('#bag-send-label').textContent = number
+    ? 'Enviar pedido pelo WhatsApp'
+    : 'WhatsApp da unidade não cadastrado';
+}
+
 async function loadRemoteMenu() {
   const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
   if (!apiUrl) return;
@@ -663,6 +725,15 @@ async function loadRemoteMenu() {
       status.textContent = 'O painel ainda não publicou o cardápio; exibindo o catálogo inicial.';
       status.classList.remove('hidden');
       return;
+    }
+    if (Array.isArray(menu.units) && menu.units.length) {
+      unidades = menu.units;
+      if (!unidades.some((unit) => unit.id === state.unidadeId)) {
+        state.unidadeId = 'hauer';
+        const url = new URL(window.location.href);
+        url.searchParams.set('unidade', 'hauer');
+        history.replaceState(null, '', url);
+      }
     }
 
     categorias = [
@@ -772,8 +843,9 @@ function buildWhatsAppUrl() {
     ? items.reduce((sum, { product, quantity }) => sum + product.preco * quantity, 0)
     : null;
   const obs = $('#bag-notes').value.trim();
+  const unit = unidadeAtiva();
   const msg = [
-    'Olá! Vim pelo cardápio online da La Bolaria Hauer e gostaria de encomendar:',
+    `Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de encomendar:`,
     '',
     ...linhas,
     ...(total == null ? [] : ['', `Total informado: ${formatCurrency(total)}`]),
@@ -781,7 +853,7 @@ function buildWhatsAppUrl() {
     '',
     total == null ? 'Poderia me informar os valores e a disponibilidade? 😊' : 'Poderia confirmar a disponibilidade? 😊',
   ].join('\n');
-  return `https://wa.me/${WHATSAPP_NUMERO}?text=${encodeURIComponent(msg)}`;
+  return `https://wa.me/${unit.whatsapp}?text=${encodeURIComponent(msg)}`;
 }
 
 let lastFocus = null;
@@ -887,7 +959,7 @@ function bindEvents() {
   });
 
   $('#bag-send').addEventListener('click', () => {
-    if (!bagCount()) return;
+    if (!bagCount() || !unidadeAtiva().whatsapp) return;
     window.open(buildWhatsAppUrl(), '_blank', 'noopener');
   });
 }
@@ -900,6 +972,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   $('#year').textContent = new Date().getFullYear();
   await loadRemoteMenu();
+  renderUnitDetails();
   if (!categorias.some((category) => category.id === state.categoria)) {
     state.categoria = 'todos';
     const url = new URL(window.location.href);

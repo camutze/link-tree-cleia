@@ -3,6 +3,7 @@ const adminState = {
   token: sessionStorage.getItem('labolaria-admin-token') || '',
   categories: [],
   products: [],
+  units: [],
   editingProductId: '',
   imageKey: '',
   imageUrl: '',
@@ -102,18 +103,34 @@ function renderCategoryList() {
   admin$('#category-form').querySelector('button[type="submit"]').classList.toggle('opacity-50', adminState.categories.length >= 30);
 }
 
+function renderUnitList() {
+  admin$('#unit-list').innerHTML = adminState.units.map((unit) => `
+    <form data-unit-form="${escapeAdminHtml(unit.id)}" class="rounded-2xl bg-bolaria-cream p-4">
+      <label class="block text-sm font-semibold" for="whatsapp-${escapeAdminHtml(unit.id)}">${escapeAdminHtml(unit.nome)}</label>
+      <div class="mt-2 flex gap-2">
+        <input id="whatsapp-${escapeAdminHtml(unit.id)}" name="whatsapp" type="tel" inputmode="tel"
+          value="${escapeAdminHtml(unit.whatsapp || '')}" placeholder="(41) 99999-9999" maxlength="24"
+          class="min-w-0 flex-1 rounded-xl border border-bolaria-sage/40 bg-white px-3 py-2.5 font-normal" />
+        <button type="submit" class="shrink-0 rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white hover:bg-bolaria-oliveDark">Salvar</button>
+      </div>
+    </form>
+  `).join('');
+}
+
 function applyMenu(menu) {
   adminState.categories = menu.categories;
   adminState.products = menu.products;
+  adminState.units = menu.units || [];
   renderCategoryOptions();
   renderCategoryList();
   renderProductList();
+  renderUnitList();
   admin$('#empty-catalog').classList.toggle('hidden', adminState.products.length > 0 || adminState.categories.length > 0);
 }
 
 async function refreshMenu(seedIfEmpty = false) {
   let menu = await adminRequest('/api/menu');
-  if (seedIfEmpty && !menu.categories.length && !menu.products.length) {
+  if (seedIfEmpty) {
     applyMenu(menu);
     const importButton = admin$('#import-defaults');
     importButton.disabled = true;
@@ -127,7 +144,7 @@ async function refreshMenu(seedIfEmpty = false) {
         body: JSON.stringify(defaults),
       });
       menu = await adminRequest('/api/menu');
-      showFeedback(`Catálogo inicial cadastrado (${result.imported} produtos).`);
+      if (result.imported) showFeedback(`Catálogo inicial cadastrado (${result.imported} produtos).`);
     } catch (error) {
       showFeedback(`Não foi possível cadastrar o catálogo inicial: ${error.message}`, true);
     } finally {
@@ -227,6 +244,18 @@ async function addCategory(event) {
   showFeedback('Categoria adicionada.');
 }
 
+async function saveUnit(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const unitId = form.dataset.unitForm;
+  await adminRequest(`/api/admin/units/${encodeURIComponent(unitId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ whatsapp: adminFormValue(form, 'whatsapp').trim() }),
+  });
+  await refreshMenu();
+  showFeedback(`WhatsApp da unidade ${adminState.units.find((unit) => unit.id === unitId)?.nome || ''} atualizado.`);
+}
+
 async function handleLogin(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -255,7 +284,9 @@ async function seedDefaultMenu() {
     body: JSON.stringify(defaults),
   });
   await refreshMenu();
-  showFeedback(`Catálogo inicial importado (${result.imported} produtos).`);
+  showFeedback(result.imported
+    ? `Catálogo inicial importado (${result.imported} produtos).`
+    : 'O catálogo inicial já havia sido importado.');
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -268,6 +299,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   admin$('#category-form').addEventListener('submit', (event) => {
     addCategory(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#unit-list').addEventListener('submit', (event) => {
+    if (event.target.matches('[data-unit-form]')) {
+      saveUnit(event).catch((error) => showFeedback(error.message, true));
+    }
   });
   admin$('#logout').addEventListener('click', () => {
     sessionStorage.removeItem('labolaria-admin-token');

@@ -32,7 +32,7 @@ const linksData = [
   {
     title: 'Cardápio La Bolaria',
     subtitle: 'Nossos bolos mineiros · monte seu pedido',
-    url: './pages/cardapio.html',
+    url: './pages/cardapio.html?unidade=hauer',
     icon: 'book-open',
     cor: '#C9852C',
   },
