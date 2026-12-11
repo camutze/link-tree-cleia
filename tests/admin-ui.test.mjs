@@ -74,6 +74,16 @@ test('saving a store uses the submitted form from the delegated submit event', a
   });
 });
 
+test('admin page exposes only Google sign-in and no password recovery form', () => {
+  const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../script/admin.js', import.meta.url), 'utf8');
+
+  assert.match(html, /id="google-signin-button"/);
+  assert.doesNotMatch(html, /type="password"|id="login-form"|password-recovery-form|account-setup-form/);
+  assert.match(script, /accounts\.google\.com\/gsi\/client/);
+  assert.match(script, /\/api\/auth\/google/);
+});
+
 test('Linktree renders only links with a non-empty URL', () => {
   const container = { children: [], replaceChildren(fragment) { this.children = fragment.children; } };
   const createElement = (tagName) => ({

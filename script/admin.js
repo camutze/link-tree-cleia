@@ -77,15 +77,9 @@ function setAuthenticated(authenticated) {
 }
 
 function setAuthPanel(panelId) {
-  for (const id of ['login-panel', 'password-recovery-panel', 'account-setup-panel', 'reset-password-panel', 'admin-panel']) {
+  for (const id of ['login-panel', 'admin-panel']) {
     admin$(`#${id}`).classList.toggle('hidden', id !== panelId);
   }
-}
-
-function showAccountSetup() {
-  sessionStorage.removeItem('labolaria-admin-token');
-  setAuthPanel('account-setup-panel');
-  admin$('#logout').classList.add('hidden');
 }
 
 function categoryName(id) {
@@ -491,110 +485,53 @@ async function importBackup(event) {
   showFeedback(`Backup importado: ${result.imported.units} lojas, ${result.imported.categories} categorias, ${result.imported.products} produtos e ${result.imported.images || 0} fotos.`);
 }
 
-async function handleLogin(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const result = await adminRequest('/api/auth/login', {
+async function handleGoogleCredential(credential) {
+  if (typeof credential !== 'string' || !credential) {
+    throw new Error('O Google não retornou uma credencial válida.');
+  }
+  const result = await adminRequest('/api/auth/google', {
     method: 'POST',
-    body: JSON.stringify({
-      username: adminFormValue(form, 'username').trim(),
-      password: adminFormValue(form, 'password'),
-    }),
+    body: JSON.stringify({ credential }),
   });
   adminState.token = result.token;
-  form.reset();
-  if (result.needsSetup) {
-    showAccountSetup();
-    showFeedback('Primeiro acesso: crie uma nova senha e confirme o e-mail de recuperação.');
-    return;
-  }
   sessionStorage.setItem('labolaria-admin-token', result.token);
   setAuthenticated(true);
-  showFeedback('Acesso autorizado.');
+  showFeedback(`Acesso autorizado para ${result.email}.`);
   await refreshMenu();
 }
 
-async function handleAccountSetup(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  await adminRequest('/api/admin/account/setup', {
-    method: 'POST',
-    body: JSON.stringify({
-      password: adminFormValue(form, 'password'),
-      confirmPassword: adminFormValue(form, 'confirmPassword'),
-      recoveryEmail: adminFormValue(form, 'recoveryEmail'),
-      confirmRecoveryEmail: adminFormValue(form, 'confirmRecoveryEmail'),
-    }),
+async function initializeGoogleSignIn() {
+  const { clientId } = await adminRequest('/api/auth/google/config');
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Não foi possível carregar o login do Google.'));
+    document.head.appendChild(script);
   });
-  adminState.token = '';
-  form.reset();
-  setAuthenticated(false);
-  showFeedback('Enviamos um link de confirmação. Confirme o e-mail antes de entrar novamente.');
-}
-
-async function requestPasswordRecovery(event) {
-  event.preventDefault();
-  const result = await adminRequest('/api/auth/request-password-reset', {
-    method: 'POST',
-    body: JSON.stringify({}),
+  if (!window.google?.accounts?.id) throw new Error('O login do Google não ficou disponível.');
+  window.google.accounts.id.initialize({
+    client_id: clientId,
+    callback: ({ credential }) => {
+      handleGoogleCredential(credential).catch((error) => showFeedback(error.message, true));
+    },
+    auto_select: false,
   });
-  showFeedback(result.message);
-  setAuthPanel('login-panel');
-}
-
-async function handlePasswordReset(event, token) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  await adminRequest('/api/auth/reset-password', {
-    method: 'POST',
-    body: JSON.stringify({
-      token,
-      password: adminFormValue(form, 'password'),
-      confirmPassword: adminFormValue(form, 'confirmPassword'),
-    }),
+  window.google.accounts.id.renderButton(admin$('#google-signin-button'), {
+    theme: 'outline',
+    size: 'large',
+    shape: 'pill',
+    text: 'signin_with',
+    width: 320,
   });
-  form.reset();
-  history.replaceState(null, '', window.location.pathname);
-  setAuthPanel('login-panel');
-  showFeedback('Senha redefinida. Entre com a nova senha.');
-}
-
-async function confirmRecoveryEmail(token) {
-  await adminRequest('/api/auth/verify-recovery-email', {
-    method: 'POST',
-    body: JSON.stringify({ token }),
-  });
-  history.replaceState(null, '', window.location.pathname);
-  setAuthPanel('login-panel');
-  showFeedback('E-mail confirmado. Agora entre com sua nova senha.');
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-  if (!adminApiUrl) showFeedback('O painel precisa do endereço do Worker em script/config.js antes do primeiro acesso.', true);
-  admin$('#login-form').addEventListener('submit', (event) => {
-    handleLogin(event).catch((error) => showFeedback(error.message, true));
-  });
-  admin$('#account-setup-form').addEventListener('submit', (event) => {
-    handleAccountSetup(event).catch((error) => showFeedback(error.message, true));
-  });
-  admin$('#password-recovery-form').addEventListener('submit', (event) => {
-    requestPasswordRecovery(event).catch((error) => showFeedback(error.message, true));
-  });
-  admin$('#reset-password-form').addEventListener('submit', (event) => {
-    const token = new URLSearchParams(window.location.search).get('resetPassword');
-    if (!token) {
-      showFeedback('O link de redefinição é inválido ou expirou.', true);
-      return;
-    }
-    handlePasswordReset(event, token).catch((error) => showFeedback(error.message, true));
-  });
-  admin$('#show-password-recovery').addEventListener('click', () => setAuthPanel('password-recovery-panel'));
-  document.querySelectorAll('[data-auth-view="login"]').forEach((button) => {
-    button.addEventListener('click', () => {
-      history.replaceState(null, '', window.location.pathname);
-      setAuthPanel('login-panel');
-    });
-  });
+  if (!adminApiUrl) {
+    showFeedback('O painel precisa do endereço do Worker em script/config.js antes do primeiro acesso.', true);
+    return;
+  }
   admin$('#product-form').addEventListener('submit', (event) => {
     saveProduct(event).catch((error) => showFeedback(error.message, true));
   });
@@ -669,6 +606,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   admin$('#logout').addEventListener('click', () => {
     sessionStorage.removeItem('labolaria-admin-token');
     adminState.token = '';
+    window.google?.accounts?.id?.disableAutoSelect();
     setAuthenticated(false);
     showFeedback('Você saiu do painel.');
   });
@@ -715,37 +653,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     admin$('#image-preview').classList.remove('hidden');
   });
 
-  const query = new URLSearchParams(window.location.search);
-  const verificationToken = query.get('verifyRecovery');
-  if (verificationToken) {
+  if (adminState.token) {
     try {
-      await confirmRecoveryEmail(verificationToken);
+      await adminRequest('/api/admin/session');
+      setAuthenticated(true);
+      await refreshMenu();
+    } catch (error) {
+      sessionStorage.removeItem('labolaria-admin-token');
+      adminState.token = '';
+      setAuthenticated(false);
+      showFeedback(error.message, true);
+    }
+  }
+  if (!adminState.token) {
+    try {
+      await initializeGoogleSignIn();
     } catch (error) {
       showFeedback(error.message, true);
     }
-    return;
-  }
-  if (query.has('resetPassword')) {
-    setAuthPanel('reset-password-panel');
-    return;
-  }
-
-  if (!adminState.token || !adminApiUrl) return;
-  try {
-    const session = await adminRequest('/api/admin/session');
-    if (session.needsSetup) {
-      adminState.token = '';
-      sessionStorage.removeItem('labolaria-admin-token');
-      showFeedback('Finalize a configuração inicial da conta.', true);
-      setAuthPanel('account-setup-panel');
-      return;
-    }
-    setAuthenticated(true);
-    await refreshMenu();
-  } catch (error) {
-    sessionStorage.removeItem('labolaria-admin-token');
-    adminState.token = '';
-    setAuthenticated(false);
-    showFeedback(error.message, true);
   }
 });

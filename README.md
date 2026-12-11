@@ -11,7 +11,7 @@ Nenhuma loja ou slug vem pré-cadastrado. A raiz (`/`) mostra botões grandes pa
 - Identificação da loja pelo link de entrada e envio do pedido ao WhatsApp correspondente, sem seletor.
 - Página inicial com botões grandes que levam às lojas existentes; não exibe links de loja inexistentes.
 - Painel administrativo com login em `pages/admin.html`, para criar lojas, gerenciar produtos e links, e exportar ou importar o banco.
-- Primeiro acesso exige uma nova senha e a confirmação do e-mail de recuperação. A redefinição usa link de uso único válido por 30 minutos, enviado pelo Resend.
+- O painel aceita somente uma conta Google autorizada, vinculada permanentemente ao D1. A recuperação da conta é feita pela própria Conta Google.
 - Cloudflare Worker para API/autenticação, D1 para os dados e R2 para fotos.
 
 ## Unidades e links
@@ -28,23 +28,33 @@ O link do cardápio gerado por cada loja informa seu identificador interno, sem 
 
 Categorias e produtos são cadastrados manualmente pelo painel. Todo produto precisa ter um preço; `R$ 0,00` é válido para itens gratuitos. Itens sem preço não são publicados no cardápio. Os preços são compartilhados entre as lojas, e o pedido exibe e envia o subtotal calculado.
 
-## Primeiro acesso e recuperação de senha
+## Login do administrador com Google
 
-Em `wrangler dev` no endereço local padrão (`http://127.0.0.1:8787`), o usuário inicial é `admin` e a senha temporária é `admin`; o painel força a configuração de uma senha nova e do e-mail de recuperação. Essa credencial local **não funciona em produção**. Em produção, configure `ADMIN_PASSWORD` como um segredo temporário forte e exclusivo; o primeiro login com esse segredo também obriga a troca e a confirmação do e-mail. A senha final é armazenada como hash PBKDF2 no D1 e o segredo temporário deixa de ser usado.
+O painel não tem login por senha: somente uma Conta Google verificada e previamente autorizada pode entrar. O primeiro login dessa conta grava o identificador imutável `sub` em `admin_google_account`; qualquer outra conta é recusada, mesmo que tente usar o endereço de e-mail autorizado. A sessão do painel dura 12 horas.
 
-Para habilitar os e-mails, configure `RESEND_API_KEY` como segredo do Worker e `RESEND_FROM_EMAIL` como variável do Worker, usando um remetente cujo domínio esteja verificado no Resend. O e-mail escolhido no primeiro acesso só será usado para recuperação depois de confirmado pelo link. Links de confirmação e redefinição expiram em 30 minutos e são de uso único.
+1. No Google Cloud Console, crie um OAuth Client ID do tipo **Web application** e adicione as origens do painel em **Authorized JavaScript origins** (por exemplo, `https://cleia.camutze.com`; acrescente `http://127.0.0.1:8787` para desenvolvimento local).
+2. No Cloudflare, configure `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` como variáveis do Worker. `ADMIN_GOOGLE_EMAIL` deve ser o e-mail exato da única conta autorizada.
+3. Configure `SESSION_SECRET` como secret forte de pelo menos 32 caracteres:
 
-Antes de publicar a migration 0007 e o Worker, configure os segredos no ambiente de produção:
+   ```bash
+   npx wrangler secret put SESSION_SECRET
+   ```
+
+4. Aplique a migration 0008 antes de publicar:
+
+   ```bash
+   npm run db:migrate:remote
+   ```
+
+O Worker valida a assinatura do token Google, o público (client ID), o emissor, a expiração e o e-mail verificado antes de vincular a conta. Não é necessário Gmail API, senha de app, senha temporária de administrador nem envio de e-mail de recuperação.
+
+Se a conta Google for perdida e substituída, atualize `ADMIN_GOOGLE_EMAIL` e limpe **somente o vínculo** no D1 remoto:
 
 ```bash
-npx wrangler secret put ADMIN_PASSWORD
-npx wrangler secret put SESSION_SECRET
-npx wrangler secret put RESEND_API_KEY
+npx wrangler d1 execute la-bolaria-cardapio --remote --command "DELETE FROM admin_google_account;"
 ```
 
-Use uma senha temporária forte em `ADMIN_PASSWORD`; o valor digitado em `wrangler secret put` não é gravado no repositório. Defina `RESEND_FROM_EMAIL` em **Workers & Pages → link-tree-cleia → Settings → Variables and Secrets**.
-
-Não publique `admin/admin` como credencial de produção: qualquer visitante poderia assumir o painel antes do administrador legítimo.
+Depois, a nova conta autorizada pode fazer o primeiro login e será vinculada. Isso não apaga lojas, produtos nem fotos e não exige redeploy. Proteja o acesso à conta Cloudflare, pois quem pode limpar essa linha pode transferir o vínculo.
 
 ## Usar outro domínio
 
@@ -56,11 +66,11 @@ O Worker serve tanto o site quanto a API. Para usar um domínio próprio:
 4. `script/config.js` usa automaticamente a origem atual, então não precisa ser alterado quando site e Worker usam o mesmo domínio personalizado.
 5. Publique o Worker e teste `/`, uma loja (`/<slug>`), `/pages/admin.html` e `/api/menu`. Se houver migration pendente, aplique-a ao banco correto antes da publicação.
 
-Mantenha o domínio associado ao Worker, não apenas a uma hospedagem estática: a API, o login e o roteamento dos slugs precisam continuar sendo servidos pelo Worker. O domínio remetente configurado no Resend também precisa estar verificado; ele pode ser diferente do domínio do site.
+Mantenha o domínio associado ao Worker, não apenas a uma hospedagem estática: a API, o login e o roteamento dos slugs precisam continuar sendo servidos pelo Worker. Inclua a origem do painel nas origens JavaScript autorizadas no OAuth Client do Google.
 
 ## Cloudflare
 
-O Worker `link-tree-cleia` serve o site e a API; D1 guarda o catálogo, lojas e credenciais administrativas; R2 guarda as fotos. O push para `main` não publica automaticamente o Worker: após validar as mudanças, publique com `npm run deploy:worker`. A migration `0005` remove as lojas iniciais; `0006` adiciona os botões personalizados por loja; `0007` adiciona as credenciais e os tokens de recuperação.
+O Worker `link-tree-cleia` serve o site e a API; D1 guarda o catálogo, lojas e vínculo da conta Google; R2 guarda as fotos. O push para `main` não publica automaticamente o Worker: após validar as mudanças, publique com `npm run deploy:worker`. A migration `0005` remove as lojas iniciais; `0006` adiciona os botões personalizados por loja; `0007` é legado de autenticação por senha; `0008` adiciona o vínculo de administrador Google único.
 
 Quando houver migrations novas, aplique-as ao D1 remoto antes de publicar:
 
@@ -74,7 +84,7 @@ Para publicar manualmente:
 npm run deploy:worker
 ```
 
-O painel aceita fotos JPG, PNG e WebP de até 5 MB e converte-as para WebP no navegador antes do envio; o arquivo original não é armazenado. Configure as origens permitidas em `ALLOWED_ORIGINS` no `wrangler.toml`. Segredos como `ADMIN_PASSWORD`, `SESSION_SECRET` e `RESEND_API_KEY` devem ser configurados no Cloudflare, nunca no repositório.
+O painel aceita fotos JPG, PNG e WebP de até 5 MB e converte-as para WebP no navegador antes do envio; o arquivo original não é armazenado. Configure as origens permitidas em `ALLOWED_ORIGINS` no `wrangler.toml`. `SESSION_SECRET` deve ser configurado como secret no Cloudflare; `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` são variáveis do Worker.
 
 ## Desenvolvimento
 

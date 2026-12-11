@@ -44,61 +44,9 @@
     <div id="feedback" class="mb-5 hidden rounded-2xl px-4 py-3 text-sm" role="status" aria-live="polite"></div>
 
     <section id="login-panel" class="mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
-      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Entrar no painel</h1>
-      <p class="mt-2 text-sm text-bolaria-forest/70">Acesse para atualizar produtos, categorias e fotos do cardápio.</p>
-      <form id="login-form" class="mt-6 space-y-4">
-        <label class="block text-sm font-semibold">Usuário
-          <input name="username" autocomplete="username" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <label class="block text-sm font-semibold">Senha
-          <input name="password" type="password" autocomplete="current-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Entrar</button>
-      </form>
-      <button id="show-password-recovery" type="button" class="mt-4 text-sm font-semibold text-bolaria-olive underline">Esqueci minha senha</button>
-    </section>
-
-    <section id="password-recovery-panel" class="hidden mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
-      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Recuperar senha</h1>
-      <p class="mt-2 text-sm text-bolaria-forest/70">Se houver um e-mail de recuperação confirmado, enviaremos um link para ele.</p>
-      <form id="password-recovery-form" class="mt-6">
-        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Enviar link de recuperação</button>
-      </form>
-      <button data-auth-view="login" type="button" class="mt-4 text-sm font-semibold text-bolaria-olive underline">Voltar ao login</button>
-    </section>
-
-    <section id="account-setup-panel" class="hidden mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
-      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Proteja sua conta</h1>
-      <p class="mt-2 text-sm text-bolaria-forest/70">No primeiro acesso, crie uma senha segura e confirme o e-mail usado para recuperar a conta.</p>
-      <form id="account-setup-form" class="mt-6 space-y-4">
-        <label class="block text-sm font-semibold">Nova senha (mínimo 12 caracteres)
-          <input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <label class="block text-sm font-semibold">Confirme a nova senha
-          <input name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <label class="block text-sm font-semibold">E-mail de recuperação
-          <input name="recoveryEmail" type="email" maxlength="254" autocomplete="email" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <label class="block text-sm font-semibold">Confirme o e-mail de recuperação
-          <input name="confirmRecoveryEmail" type="email" maxlength="254" autocomplete="email" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Salvar e confirmar e-mail</button>
-      </form>
-    </section>
-
-    <section id="reset-password-panel" class="hidden mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
-      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Definir nova senha</h1>
-      <form id="reset-password-form" class="mt-6 space-y-4">
-        <label class="block text-sm font-semibold">Nova senha (mínimo 12 caracteres)
-          <input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <label class="block text-sm font-semibold">Confirme a nova senha
-          <input name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
-        </label>
-        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Salvar nova senha</button>
-      </form>
-      <button data-auth-view="login" type="button" class="mt-4 text-sm font-semibold text-bolaria-olive underline">Voltar ao login</button>
+      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Entrar com Google</h1>
+      <p class="mt-2 text-sm text-bolaria-forest/70">Use a única conta Google autorizada para administrar o cardápio.</p>
+      <div id="google-signin-button" class="mt-6 min-h-10" aria-label="Entrar com Google"></div>
     </section>
 
     <section id="admin-panel" class="hidden">
@@ -230,6 +178,6 @@
   </main>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/admin.js?v=7"></script>
+  <script src="../script/admin.js?v=8"></script>
 </body>
 </html>

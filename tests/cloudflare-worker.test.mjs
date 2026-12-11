@@ -16,8 +16,7 @@ class MockDatabase {
     this.batchQueries = [];
     this.batchStatements = [];
     this.lastBindings = [];
-    this.adminCredential = null;
-    this.recoveryTokens = new Map();
+    this.linkedGoogleAdmin = null;
   }
 
   prepare(query) {
@@ -37,9 +36,6 @@ class MockDatabase {
         if (query.includes('FROM categories')) return { results: database.categories };
         if (query.includes('FROM products')) return { results: database.products };
         if (query.includes('FROM admin_settings')) return { results: database.settings };
-        if (query.includes('FROM admin_recovery_tokens')) {
-          return { results: [...database.recoveryTokens.values()] };
-        }
         return { results: [] };
       },
       async first() {
@@ -64,38 +60,20 @@ class MockDatabase {
           return { id: unit.id, slug: unit.slug };
         }
         if (query.includes('login_attempts')) return { count: database.recentLoginAttempts };
-        if (query.includes('FROM admin_credentials')) return database.adminCredential;
-        if (query.includes('FROM admin_recovery_tokens')) return database.recoveryTokens.get(values[0]) || null;
+        if (query.includes('FROM admin_google_account')) return database.linkedGoogleAdmin;
         if (query.includes('admin_settings')) return database.defaultSeeded ? { value: '1' } : null;
         if (query.includes('AS products')) return database.catalogCounts;
         return null;
       },
       async run() {
         database.lastBindings = values;
-        if (query.includes('INSERT INTO admin_credentials')) {
-          database.adminCredential = {
-            password_salt: values[0],
-            password_hash: values[1],
-            recovery_email: values[2],
-            recovery_email_verified: 0,
-            updated_at: values[3],
-          };
-        } else if (query.includes('INSERT INTO admin_recovery_tokens')) {
-          database.recoveryTokens.set(values[0], {
-            token_hash: values[0],
-            purpose: values[1],
-            expires_at: values[2],
-            created_at: values[3],
-          });
-        } else if (query.includes('DELETE FROM admin_recovery_tokens')) {
-          if (query.includes('WHERE purpose = ?')) {
-            for (const [hash, token] of database.recoveryTokens) {
-              if (token.purpose === values[0]) database.recoveryTokens.delete(hash);
-            }
-          } else if (query.includes('WHERE token_hash = ?')) {
-            database.recoveryTokens.delete(values[0]);
-          } else {
-            database.recoveryTokens.clear();
+        if (query.includes('INSERT INTO admin_google_account')) {
+          if (!database.linkedGoogleAdmin) {
+            database.linkedGoogleAdmin = {
+              google_sub: values[0],
+              email: values[1],
+              linked_at: values[2],
+            };
           }
         }
         return { meta: { changes: 1 } };
@@ -111,38 +89,6 @@ class MockDatabase {
     return statements.map((statement) => {
       const { query } = statement;
       const values = statement.boundValues;
-      if (query.includes('UPDATE admin_credentials SET recovery_email_verified')) {
-        const [updatedAt, tokenHash, now] = values;
-        const token = this.recoveryTokens.get(tokenHash);
-        if (this.adminCredential && token?.purpose === 'verify_email' && token.expires_at >= now) {
-          this.adminCredential.recovery_email_verified = 1;
-          this.adminCredential.updated_at = updatedAt;
-          return { meta: { changes: 1 } };
-        }
-        return { meta: { changes: 0 } };
-      }
-      if (query.includes('UPDATE admin_credentials SET password_salt')) {
-        const [salt, hash, updatedAt, tokenHash, now] = values;
-        const token = this.recoveryTokens.get(tokenHash);
-        if (this.adminCredential?.recovery_email_verified
-          && token?.purpose === 'password_reset' && token.expires_at >= now) {
-          Object.assign(this.adminCredential, {
-            password_salt: salt,
-            password_hash: hash,
-            updated_at: updatedAt,
-          });
-          return { meta: { changes: 1 } };
-        }
-        return { meta: { changes: 0 } };
-      }
-      if (query.includes('DELETE FROM admin_recovery_tokens')) {
-        if (query.includes('WHERE token_hash = ?')) this.recoveryTokens.delete(values[0]);
-        else if (query.includes("WHERE purpose = 'password_reset'")) {
-          for (const [hash, token] of this.recoveryTokens) {
-            if (token.purpose === 'password_reset') this.recoveryTokens.delete(hash);
-          }
-        }
-      }
       return { meta: { changes: 1 } };
     });
   }
@@ -153,8 +99,8 @@ function createEnv(overrides = {}) {
     DB: new MockDatabase(),
     IMAGES: { async get() { return null; }, async put() {}, async delete() {} },
     ASSETS: { async fetch(request) { return new Response(`asset:${new URL(request.url).pathname}`); } },
-    ADMIN_USERNAME: 'admin',
-    ADMIN_PASSWORD: 'correct horse battery staple',
+    GOOGLE_CLIENT_ID: 'test-google-client',
+    ADMIN_GOOGLE_EMAIL: 'admin@example.test',
     SESSION_SECRET: 'test-secret-with-enough-entropy-123456',
     ALLOWED_ORIGINS: 'https://camutze.github.io',
     ...overrides,
@@ -200,44 +146,67 @@ function createImageBucket() {
 
 const origin = 'https://camutze.github.io';
 
-async function login(env) {
-  if (!env.DB.adminCredential) env.DB.adminCredential = await verifiedAdminCredentialFixture();
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'correct horse battery staple' }),
-  }), env);
+const googleKeyPair = await crypto.subtle.generateKey({
+  name: 'RSASSA-PKCS1-v1_5',
+  modulusLength: 2048,
+  publicExponent: new Uint8Array([1, 0, 1]),
+  hash: 'SHA-256',
+}, true, ['sign', 'verify']);
+const googlePublicKey = { ...await crypto.subtle.exportKey('jwk', googleKeyPair.publicKey), kid: 'test-google-key' };
+
+async function googleIdentityToken({ email = 'admin@example.test', sub = 'google-admin-sub', aud = 'test-google-client' } = {}) {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const header = encode({ alg: 'RS256', kid: 'test-google-key', typ: 'JWT' });
+  const now = Math.floor(Date.now() / 1000);
+  const payload = encode({
+    iss: 'https://accounts.google.com',
+    aud,
+    sub,
+    email,
+    email_verified: true,
+    iat: now,
+    exp: now + 3600,
+  });
+  const signed = `${header}.${payload}`;
+  const signature = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    googleKeyPair.privateKey,
+    new TextEncoder().encode(signed),
+  );
+  return `${signed}.${Buffer.from(signature).toString('base64url')}`;
+}
+
+async function googleLoginRequest(env, credential) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, ...args) => {
+    if (url === 'https://www.googleapis.com/oauth2/v3/certs') {
+      return new Response(JSON.stringify({ keys: [googlePublicKey] }), {
+        headers: { 'Cache-Control': 'public, max-age=3600' },
+      });
+    }
+    return originalFetch(url, ...args);
+  };
+  try {
+    return await worker.fetch(new Request('https://api.example.workers.dev/api/auth/google', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential }),
+    }), env);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function login(env, options = {}) {
+  const credential = await googleIdentityToken(options);
+  const response = await googleLoginRequest(env, credential);
+  assert.equal(response.status, 200);
   return (await response.json()).token;
 }
 
-let adminCredentialFixture;
-async function verifiedAdminCredentialFixture() {
-  if (!adminCredentialFixture) {
-    adminCredentialFixture = (async () => {
-      const salt = new Uint8Array(16).fill(1);
-      const key = await crypto.subtle.importKey(
-        'raw',
-        new TextEncoder().encode('correct horse battery staple'),
-        'PBKDF2',
-        false,
-        ['deriveBits'],
-      );
-      const hash = new Uint8Array(await crypto.subtle.deriveBits({
-        name: 'PBKDF2',
-        hash: 'SHA-256',
-        salt,
-        iterations: 100_000,
-      }, key, 256));
-      return {
-        password_salt: Buffer.from(salt).toString('base64url'),
-        password_hash: Buffer.from(hash).toString('base64url'),
-        recovery_email: 'admin@example.test',
-        recovery_email_verified: 1,
-        updated_at: Date.now(),
-      };
-    })();
-  }
-  return adminCredentialFixture;
+async function loginWithCredential(env, options = {}) {
+  const credential = await googleIdentityToken(options);
+  return googleLoginRequest(env, credential);
 }
 
 test('public menu responds with categories and products from D1', async () => {
@@ -332,145 +301,65 @@ test('requests from an unconfigured origin are rejected', async () => {
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), null);
 });
 
-test('valid login creates a token accepted by protected admin routes', async () => {
+test('Google login permanently binds the first authorized account and protects admin routes', async () => {
   const env = createEnv();
-  const token = await login(env);
-
-  assert.equal(typeof token, 'string');
+  const firstLogin = await loginWithCredential(env, { sub: 'first-google-account' });
+  assert.equal(firstLogin.status, 200);
+  const firstLoginResult = await firstLogin.json();
+  assert.equal(firstLoginResult.email, 'admin@example.test');
+  assert.equal(env.DB.linkedGoogleAdmin.google_sub, 'first-google-account');
+  assert.equal(env.DB.linkedGoogleAdmin.email, 'admin@example.test');
 
   const session = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/session', {
-    headers: { Origin: origin, Authorization: `Bearer ${token}` },
+    headers: { Origin: origin, Authorization: `Bearer ${firstLoginResult.token}` },
   }), env);
-
   assert.equal(session.status, 200);
-  assert.deepEqual(await session.json(), { username: 'admin', needsSetup: false });
+  assert.deepEqual(await session.json(), { username: 'admin', email: 'admin@example.test' });
+
+  const secondLogin = await loginWithCredential(env, { sub: 'second-google-account' });
+  assert.equal(secondLogin.status, 403);
+  assert.equal((await secondLogin.json()).error, 'Este painel já está vinculado a outra conta Google.');
+
+  const wrongEmail = await loginWithCredential(env, { email: 'someone-else@example.test', sub: 'other-sub' });
+  assert.equal(wrongEmail.status, 401);
+  assert.equal(env.DB.linkedGoogleAdmin.google_sub, 'first-google-account');
 });
 
-test('first login forces password setup, email verification, and secure password recovery', async () => {
-  const env = createEnv({
-    RESEND_API_KEY: 'test-resend-key',
-    RESEND_FROM_EMAIL: 'La Bolaria <noreply@example.test>',
-  });
-  const sentEmails = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (url, options) => {
-    assert.equal(url, 'https://api.resend.com/emails');
-    sentEmails.push(JSON.parse(options.body));
-    return new Response(JSON.stringify({ id: `email-${sentEmails.length}` }), { status: 200 });
-  };
-  const post = (path, body, token) => worker.fetch(new Request(`https://api.example.workers.dev${path}`, {
-    method: 'POST',
-    headers: {
-      Origin: origin,
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-  }), env);
+test('Google sign-in config is public while login is disabled until configured', async () => {
+  const configured = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/google/config'), createEnv());
+  assert.equal(configured.status, 200);
+  assert.deepEqual(await configured.json(), { clientId: 'test-google-client' });
 
-  try {
-    const firstLogin = await post('/api/auth/login', {
-      username: 'admin',
-      password: 'correct horse battery staple',
-    });
-    const firstLoginResult = await firstLogin.json();
-    assert.equal(firstLoginResult.needsSetup, true);
-
-    const setup = await post('/api/admin/account/setup', {
-      password: 'a-new-secure-password',
-      confirmPassword: 'a-new-secure-password',
-      recoveryEmail: 'owner@example.test',
-      confirmRecoveryEmail: 'owner@example.test',
-    }, firstLoginResult.token);
-    assert.equal(setup.status, 200);
-    assert.equal(sentEmails[0].to[0], 'owner@example.test');
-    assert.match(sentEmails[0].html, /válido por 30 minutos/);
-
-    const verificationUrl = new URL(sentEmails[0].html.match(/href="([^"]+)"/)[1]);
-    const verified = await post('/api/auth/verify-recovery-email', {
-      token: verificationUrl.searchParams.get('verifyRecovery'),
-    });
-    assert.equal(verified.status, 200);
-    assert.equal(env.DB.adminCredential.recovery_email_verified, 1);
-
-    const regularLogin = await post('/api/auth/login', {
-      username: 'admin',
-      password: 'a-new-secure-password',
-    });
-    const regularLoginResult = await regularLogin.json();
-    assert.equal(regularLoginResult.needsSetup, false);
-
-    const resetRequested = await post('/api/auth/request-password-reset', {});
-    assert.equal(resetRequested.status, 200);
-    assert.equal(sentEmails[1].to[0], 'owner@example.test');
-    const resetUrl = new URL(sentEmails[1].html.match(/href="([^"]+)"/)[1]);
-    const resetToken = resetUrl.searchParams.get('resetPassword');
-
-    const reset = await post('/api/auth/reset-password', {
-      token: resetToken,
-      password: 'another-secure-password',
-      confirmPassword: 'another-secure-password',
-    });
-    assert.equal(reset.status, 200);
-    const replay = await post('/api/auth/reset-password', {
-      token: resetToken,
-      password: 'third-secure-password',
-      confirmPassword: 'third-secure-password',
-    });
-    assert.equal(replay.status, 400);
-
-    const staleSession = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/session', {
-      headers: { Origin: origin, Authorization: `Bearer ${regularLoginResult.token}` },
-    }), env);
-    assert.equal(staleSession.status, 401);
-
-    const finalLogin = await post('/api/auth/login', {
-      username: 'admin',
-      password: 'another-secure-password',
-    });
-    assert.equal((await finalLogin.json()).needsSetup, false);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const missing = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/google/config'), createEnv({
+    GOOGLE_CLIENT_ID: '',
+    ADMIN_GOOGLE_EMAIL: '',
+  }));
+  assert.equal(missing.status, 503);
 });
 
-test('invalid login is rejected', async () => {
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'wrong-password' }),
-  }), createEnv());
-
+test('Google login rejects invalid credentials and the old password route', async () => {
+  const response = await googleLoginRequest(createEnv(), 'not-a-google-token');
   assert.equal(response.status, 401);
-});
 
-test('admin/admin is only accepted on localhost and production requires a strong bootstrap secret', async () => {
-  const env = createEnv({
-    ADMIN_USERNAME: '',
-    ADMIN_PASSWORD: '',
-    ALLOWED_ORIGINS: `${origin},http://127.0.0.1:8787`,
-  });
-  const local = await worker.fetch(new Request('http://127.0.0.1:8787/api/auth/login', {
-    method: 'POST',
-    headers: { Origin: 'http://127.0.0.1:8787', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'admin' }),
-  }), env);
-  assert.equal(local.status, 200);
-  assert.equal((await local.json()).needsSetup, true);
+  const validCredential = await googleIdentityToken();
+  const [header, payload, signature] = validCredential.split('.');
+  const tamperedSignature = `${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
+  const tampered = await googleLoginRequest(createEnv(), `${header}.${payload}.${tamperedSignature}`);
+  assert.equal(tampered.status, 401);
 
-  const production = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
+  const passwordLogin = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'admin' }),
-  }), env);
-  assert.equal(production.status, 503);
+  }), createEnv());
+  assert.equal(passwordLogin.status, 404);
 });
 
 test('login is throttled after repeated failed attempts', async () => {
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
+  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/google', {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'wrong-password' }),
+    body: JSON.stringify({ credential: 'invalid' }),
   }), createEnv({ DB: new MockDatabase(10) }));
 
   assert.equal(response.status, 429);

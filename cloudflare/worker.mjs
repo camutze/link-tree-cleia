@@ -11,18 +11,20 @@ const MAX_BACKUP_JSON_BYTES = 20 * 1024 * 1024;
 const BACKUP_CHUNK_BYTES = 25 * 1024 * 1024;
 const MAX_BACKUP_CHUNKS = Math.ceil(MAX_BACKUP_ARCHIVE_BYTES / BACKUP_CHUNK_BYTES);
 const BACKUP_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
-const PASSWORD_HASH_ITERATIONS = 100_000;
-const RECOVERY_TOKEN_TTL_SECONDS = 30 * 60;
 const RESERVED_UNIT_SLUGS = new Set([
   'api', 'assets', 'cardapio', 'css', 'favicon', 'index', 'linktree', 'media', 'pages', 'script', 'src',
 ]);
 
-class RecoveryEmailError extends Error {
-  constructor(message) {
+class GoogleAuthError extends Error {
+  constructor(message, status = 503) {
     super(message);
-    this.name = 'RecoveryEmailError';
+    this.name = 'GoogleAuthError';
+    this.status = status;
   }
 }
+
+let googleSigningKeys;
+let googleSigningKeysExpiresAt = 0;
 
 function responseJson(data, status, origin) {
   const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8' });
@@ -82,94 +84,12 @@ function sessionSecret(env, url) {
   return env.SESSION_SECRET || (isLocalDevelopment(url) ? 'local-development-session-secret-do-not-use-in-production' : '');
 }
 
-async function createSession(username, secret, scope, credentialVersion) {
+async function createSession(sub, secret) {
   const payload = base64UrlEncode(JSON.stringify({
-    sub: username,
+    sub,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
-    ...(scope ? { scope } : {}),
-    ...(credentialVersion ? { credentialVersion } : {}),
   }));
   return `${payload}.${base64UrlEncode(await signature(payload, secret))}`;
-}
-
-async function hashPassword(password, salt = crypto.getRandomValues(new Uint8Array(16))) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const hash = new Uint8Array(await crypto.subtle.deriveBits({
-    name: 'PBKDF2',
-    hash: 'SHA-256',
-    salt,
-    iterations: PASSWORD_HASH_ITERATIONS,
-  }, key, 256));
-  return { salt: base64UrlEncode(salt), hash: base64UrlEncode(hash) };
-}
-
-async function verifyPassword(password, credential) {
-  const stored = base64UrlDecode(credential.password_hash);
-  const calculated = base64UrlDecode((await hashPassword(password, base64UrlDecode(credential.password_salt))).hash);
-  if (stored.length !== calculated.length) return false;
-  let difference = 0;
-  for (let index = 0; index < stored.length; index += 1) difference |= stored[index] ^ calculated[index];
-  return difference === 0;
-}
-
-async function passwordMatchesSecret(password, expectedPassword) {
-  const [provided, expected] = await Promise.all([
-    crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)),
-    crypto.subtle.digest('SHA-256', new TextEncoder().encode(expectedPassword)),
-  ]);
-  const given = new Uint8Array(provided);
-  const actual = new Uint8Array(expected);
-  let difference = given.length ^ actual.length;
-  for (let index = 0; index < given.length; index += 1) difference |= given[index] ^ actual[index];
-  return difference === 0;
-}
-
-async function hashRecoveryToken(token) {
-  return base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
-}
-
-async function createRecoveryToken(env, purpose) {
-  const token = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
-  const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare('DELETE FROM admin_recovery_tokens WHERE purpose = ?').bind(purpose).run();
-  await env.DB.prepare(
-    'INSERT INTO admin_recovery_tokens (token_hash, purpose, expires_at, created_at) VALUES (?, ?, ?, ?)',
-  ).bind(await hashRecoveryToken(token), purpose, now + RECOVERY_TOKEN_TTL_SECONDS, now).run();
-  return token;
-}
-
-async function sendRecoveryEmail(env, origin, email, purpose, token) {
-  if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL) {
-    throw new RecoveryEmailError('Configure RESEND_API_KEY e RESEND_FROM_EMAIL para habilitar a recuperação por e-mail.');
-  }
-  if (!origin) throw new RecoveryEmailError('Acesse a configuração pelo domínio autorizado do painel.');
-  const verification = purpose === 'verify_email';
-  const query = verification ? 'verifyRecovery' : 'resetPassword';
-  const actionUrl = new URL(`/pages/admin.html?${query}=${encodeURIComponent(token)}`, origin).toString();
-  const actionLabel = verification ? 'Confirmar e-mail de recuperação' : 'Redefinir senha';
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: env.RESEND_FROM_EMAIL,
-      to: [email],
-      subject: verification ? 'Confirme seu e-mail de recuperação' : 'Redefinição da senha do painel',
-      html: `<p>Use o link abaixo. Ele é válido por 30 minutos e pode ser usado uma única vez.</p><p><a href="${actionUrl}">${actionLabel}</a></p>`,
-    }),
-  });
-  if (!response.ok) {
-    console.error('Resend rejected an account recovery email', response.status);
-    throw new RecoveryEmailError('O serviço de e-mail não aceitou a mensagem. Verifique a configuração do Resend.');
-  }
-}
-
-async function getAdminCredential(env) {
-  return env.DB.prepare(
-    'SELECT password_salt, password_hash, recovery_email, recovery_email_verified, updated_at FROM admin_credentials WHERE id = 1',
-  ).first();
 }
 
 function isValidEmail(email) {
@@ -178,119 +98,142 @@ function isValidEmail(email) {
     && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-async function completeAdminSetup(request, env, origin) {
-  const body = await readJson(request);
-  if (!body || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
-    return responseJson({ error: 'A nova senha deve ter entre 12 e 128 caracteres.' }, 400, origin);
+async function fetchGoogleSigningKeys(forceRefresh = false) {
+  if (!forceRefresh && googleSigningKeys && Date.now() < googleSigningKeysExpiresAt) {
+    return googleSigningKeys;
   }
-  if (body.password !== body.confirmPassword) {
-    return responseJson({ error: 'As senhas não conferem.' }, 400, origin);
+  let response;
+  try {
+    response = await fetch('https://www.googleapis.com/oauth2/v3/certs');
+  } catch {
+    throw new GoogleAuthError('Não foi possível validar o login com o Google. Tente novamente.');
   }
-  const email = typeof body.recoveryEmail === 'string' ? body.recoveryEmail.trim().toLowerCase() : '';
-  const confirmedEmail = typeof body.confirmRecoveryEmail === 'string'
-    ? body.confirmRecoveryEmail.trim().toLowerCase()
-    : '';
-  if (!isValidEmail(email) || email !== confirmedEmail) {
-    return responseJson({ error: 'Informe um e-mail válido e confirme-o corretamente.' }, 400, origin);
-  }
-  if (!origin) {
-    return responseJson({ error: 'Acesse a configuração pelo domínio autorizado do painel.' }, 400, origin);
-  }
+  if (!response.ok) throw new GoogleAuthError('Não foi possível validar o login com o Google. Tente novamente.');
 
-  const password = await hashPassword(body.password);
-  await env.DB.prepare(
-    `INSERT INTO admin_credentials (id, password_salt, password_hash, recovery_email, recovery_email_verified, updated_at)
-     VALUES (1, ?, ?, ?, 0, ?)
-     ON CONFLICT(id) DO UPDATE SET password_salt = excluded.password_salt,
-       password_hash = excluded.password_hash, recovery_email = excluded.recovery_email,
-       recovery_email_verified = 0, updated_at = excluded.updated_at`,
-  ).bind(password.salt, password.hash, email, Date.now()).run();
-  await env.DB.prepare('DELETE FROM admin_recovery_tokens').run();
-  const token = await createRecoveryToken(env, 'verify_email');
-  await sendRecoveryEmail(env, origin, email, 'verify_email', token);
-  return responseJson({ ok: true }, 200, origin);
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new GoogleAuthError('Não foi possível validar o login com o Google. Tente novamente.');
+  }
+  if (!Array.isArray(data.keys)) {
+    throw new GoogleAuthError('Não foi possível validar o login com o Google. Tente novamente.');
+  }
+  const maxAge = Number(response.headers.get('Cache-Control')?.match(/max-age=(\d+)/i)?.[1] || 300);
+  googleSigningKeys = data.keys;
+  googleSigningKeysExpiresAt = Date.now() + Math.min(Math.max(maxAge, 60), 3600) * 1000;
+  return googleSigningKeys;
 }
 
-async function verifyRecoveryEmail(request, env, origin) {
-  const body = await readJson(request);
-  if (!body || typeof body.token !== 'string' || body.token.length > 100) {
-    return responseJson({ error: 'O link de confirmação é inválido ou expirou.' }, 400, origin);
+async function verifyGoogleIdentityToken(token, clientId) {
+  if (typeof token !== 'string' || token.length > 8192) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  let header;
+  let claims;
+  let signedBytes;
+  let tokenSignature;
+  try {
+    header = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
+    claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[1])));
+    signedBytes = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    tokenSignature = base64UrlDecode(parts[2]);
+  } catch {
+    return null;
   }
   const now = Math.floor(Date.now() / 1000);
-  const tokenHash = await hashRecoveryToken(body.token);
-  const result = await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE admin_credentials SET recovery_email_verified = 1, updated_at = ?
-       WHERE id = 1 AND EXISTS (
-         SELECT 1 FROM admin_recovery_tokens
-         WHERE token_hash = ? AND purpose = 'verify_email' AND expires_at >= ?
-       )`,
-    ).bind(Date.now(), tokenHash, now),
-    env.DB.prepare(
-      "DELETE FROM admin_recovery_tokens WHERE token_hash = ? AND purpose = 'verify_email'",
-    ).bind(tokenHash),
-  ]);
-  if (!result[0]?.meta?.changes) {
-    return responseJson({ error: 'O link de confirmação é inválido ou expirou.' }, 400, origin);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string'
+    || !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss)
+    || claims.aud !== clientId || (claims.azp && claims.azp !== clientId)
+    || typeof claims.sub !== 'string' || !claims.sub
+    || typeof claims.email !== 'string' || claims.email_verified !== true
+    || !Number.isInteger(claims.exp) || claims.exp <= now
+    || !Number.isInteger(claims.iat) || claims.iat > now + 60) {
+    return null;
   }
-  return responseJson({ ok: true }, 200, origin);
+
+  let key = (await fetchGoogleSigningKeys()).find((candidate) => candidate.kid === header.kid);
+  if (!key) key = (await fetchGoogleSigningKeys(true)).find((candidate) => candidate.kid === header.kid);
+  if (!key) return null;
+
+  try {
+    const publicKey = await crypto.subtle.importKey(
+      'jwk',
+      key,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, tokenSignature, signedBytes)) return null;
+  } catch {
+    return null;
+  }
+  return { sub: claims.sub, email: claims.email.toLowerCase() };
 }
 
-async function requestPasswordReset(request, env, origin, url) {
+async function getLinkedGoogleAdmin(env) {
+  return env.DB.prepare(
+    'SELECT google_sub, email FROM admin_google_account WHERE id = 1',
+  ).first();
+}
+
+async function authenticateGoogle(request, env, origin, url) {
   const secret = sessionSecret(env, url);
-  if (!secret) return responseJson({ error: 'A autenticação do painel não está configurada.' }, 503, origin);
+  const expectedEmail = typeof env.ADMIN_GOOGLE_EMAIL === 'string'
+    ? env.ADMIN_GOOGLE_EMAIL.trim().toLowerCase()
+    : '';
+  if (!secret || (!isLocalDevelopment(url) && secret.length < 32)
+    || !env.GOOGLE_CLIENT_ID || !isValidEmail(expectedEmail)) {
+    return responseJson({
+      error: 'Configure GOOGLE_CLIENT_ID, ADMIN_GOOGLE_EMAIL e um SESSION_SECRET forte antes de habilitar o login.',
+    }, 503, origin);
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
   const ipHash = base64UrlEncode(await signature(clientIp, secret));
+  await env.DB.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(now - 86400).run();
   const recentAttempts = await env.DB.prepare(
     'SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash = ? AND attempted_at > ?',
   ).bind(ipHash, now - 900).first();
-  if (recentAttempts?.count >= 3) {
-    return responseJson({ error: 'Muitas solicitações. Aguarde 15 minutos e tente novamente.' }, 429, origin);
+  if (recentAttempts?.count >= 10) {
+    return responseJson({ error: 'Muitas tentativas de acesso. Aguarde 15 minutos e tente novamente.' }, 429, origin);
   }
-  await env.DB.prepare('INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)')
-    .bind(ipHash, now).run();
 
-  const credential = await getAdminCredential(env);
-  if (credential?.recovery_email_verified) {
-    const token = await createRecoveryToken(env, 'password_reset');
-    await sendRecoveryEmail(env, origin, credential.recovery_email, 'password_reset', token);
+  const bodyResult = await readLimitedBody(request, 12 * 1024);
+  if (bodyResult.error) return responseJson({ error: bodyResult.error }, 413, origin);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bodyResult.bytes));
+  } catch {
+    return responseJson({ error: 'O token do Google está ausente ou é inválido.' }, 400, origin);
   }
+  if (typeof body?.credential !== 'string' || body.credential.length > 8192) {
+    return responseJson({ error: 'O token do Google está ausente ou é inválido.' }, 400, origin);
+  }
+  const identity = await verifyGoogleIdentityToken(body.credential, env.GOOGLE_CLIENT_ID);
+  if (!identity || identity.email !== expectedEmail) {
+    await env.DB.prepare('INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)')
+      .bind(ipHash, now)
+      .run();
+    return responseJson({ error: 'A conta Google não está autorizada para este painel.' }, 401, origin);
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO admin_google_account (id, google_sub, email, linked_at)
+     VALUES (1, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+  ).bind(identity.sub, identity.email, Date.now()).run();
+  const linkedAccount = await getLinkedGoogleAdmin(env);
+  if (linkedAccount?.google_sub !== identity.sub || linkedAccount.email !== expectedEmail) {
+    return responseJson({ error: 'Este painel já está vinculado a outra conta Google.' }, 403, origin);
+  }
+
+  await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash = ?').bind(ipHash).run();
   return responseJson({
-    ok: true,
-    message: 'Se a conta tiver um e-mail de recuperação confirmado, enviaremos um link válido por 30 minutos.',
+    token: await createSession(identity.sub, secret),
+    email: linkedAccount.email,
   }, 200, origin);
-}
-
-async function resetAdminPassword(request, env, origin) {
-  const body = await readJson(request);
-  if (!body || typeof body.token !== 'string' || body.token.length > 100
-    || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
-    return responseJson({ error: 'O link é inválido ou expirou, ou a nova senha não atende aos requisitos.' }, 400, origin);
-  }
-  if (body.password !== body.confirmPassword) {
-    return responseJson({ error: 'As senhas não conferem.' }, 400, origin);
-  }
-  const tokenHash = await hashRecoveryToken(body.token);
-  const password = await hashPassword(body.password);
-  const now = Math.floor(Date.now() / 1000);
-  const result = await env.DB.batch([
-    env.DB.prepare(
-      `UPDATE admin_credentials SET password_salt = ?, password_hash = ?, updated_at = ?
-       WHERE id = 1 AND recovery_email_verified = 1 AND EXISTS (
-         SELECT 1 FROM admin_recovery_tokens
-         WHERE token_hash = ? AND purpose = 'password_reset' AND expires_at >= ?
-       )`,
-    ).bind(password.salt, password.hash, Date.now(), tokenHash, now),
-    env.DB.prepare(
-      "DELETE FROM admin_recovery_tokens WHERE token_hash = ? AND purpose = 'password_reset'",
-    ).bind(tokenHash),
-    env.DB.prepare("DELETE FROM admin_recovery_tokens WHERE purpose = 'password_reset'"),
-  ]);
-  if (!result[0]?.meta?.changes) {
-    return responseJson({ error: 'O link é inválido ou expirou.' }, 400, origin);
-  }
-  return responseJson({ ok: true }, 200, origin);
 }
 
 async function readSession(request, secret) {
@@ -728,28 +671,13 @@ async function handleAdmin(request, env, url, origin) {
   const secret = sessionSecret(env, url);
   const session = await readSession(request, secret);
   if (!session) return responseJson({ error: 'Sessão inválida ou expirada. Entre novamente.' }, 401, origin);
-
-  const credential = await getAdminCredential(env);
-  if (session.scope === 'setup') {
-    if (credential?.recovery_email_verified) {
-      return responseJson({ error: 'A configuração inicial já foi concluída. Entre novamente.' }, 401, origin);
-    }
-    if (url.pathname === '/api/admin/session' && request.method === 'GET') {
-      return responseJson({ username: session.sub, needsSetup: true }, 200, origin);
-    }
-    if (url.pathname === '/api/admin/account/setup' && request.method === 'POST') {
-      return completeAdminSetup(request, env, origin);
-    }
-    return responseJson({ error: 'Finalize a configuração inicial da conta antes de usar o painel.' }, 403, origin);
-  }
-
-  if (!credential?.recovery_email_verified
-    || session.credentialVersion !== credential.updated_at) {
-    return responseJson({ error: 'Entre novamente para concluir a segurança da conta.' }, 401, origin);
+  const linkedAccount = await getLinkedGoogleAdmin(env);
+  if (!linkedAccount || session.sub !== linkedAccount.google_sub) {
+    return responseJson({ error: 'A conta Google vinculada mudou. Entre novamente.' }, 401, origin);
   }
 
   if (url.pathname === '/api/admin/session' && request.method === 'GET') {
-    return responseJson({ username: session.sub, needsSetup: false }, 200, origin);
+    return responseJson({ username: 'admin', email: linkedAccount.email }, 200, origin);
   }
 
   if (url.pathname === '/api/admin/backup/import/start' && request.method === 'POST') {
@@ -1183,73 +1111,21 @@ export default {
         return responseJson(await getMenu(env, url.origin), 200, origin);
       }
 
-      if (url.pathname === '/api/auth/verify-recovery-email' && request.method === 'POST') {
-        return await verifyRecoveryEmail(request, env, origin);
+      if (url.pathname === '/api/auth/google/config' && request.method === 'GET') {
+        if (!env.GOOGLE_CLIENT_ID || !isValidEmail(env.ADMIN_GOOGLE_EMAIL)) {
+          return responseJson({ error: 'O login Google ainda não foi configurado.' }, 503, origin);
+        }
+        return responseJson({ clientId: env.GOOGLE_CLIENT_ID }, 200, origin);
       }
 
-      if (url.pathname === '/api/auth/request-password-reset' && request.method === 'POST') {
-        return await requestPasswordReset(request, env, origin, url);
-      }
-
-      if (url.pathname === '/api/auth/reset-password' && request.method === 'POST') {
-        return await resetAdminPassword(request, env, origin);
-      }
-
-      if (url.pathname === '/api/auth/login' && request.method === 'POST') {
-        const secret = sessionSecret(env, url);
-        const credential = await getAdminCredential(env);
-        const username = env.ADMIN_USERNAME || 'admin';
-        const bootstrapPassword = env.ADMIN_PASSWORD || (isLocalDevelopment(url) ? 'admin' : '');
-        if (!secret || (!isLocalDevelopment(url) && secret.length < 32)
-          || (!credential && !bootstrapPassword)
-          || (!credential && !isLocalDevelopment(url) && bootstrapPassword.length < 12)) {
-          return responseJson({
-            error: 'Configure ADMIN_PASSWORD como segredo temporário forte e SESSION_SECRET com pelo menos 32 caracteres antes do primeiro acesso.',
-          }, 503, origin);
-        }
-        const body = await readJson(request);
-        if (!body || typeof body.username !== 'string' || typeof body.password !== 'string') {
-          return responseJson({ error: 'Informe usuário e senha.' }, 400, origin);
-        }
-        const now = Math.floor(Date.now() / 1000);
-        const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-        const ipHash = base64UrlEncode(await signature(clientIp, secret));
-        await env.DB.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(now - 86400).run();
-        const recentAttempts = await env.DB.prepare(
-          'SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash = ? AND attempted_at > ?',
-        ).bind(ipHash, now - 900).first();
-        if (recentAttempts?.count >= 10) {
-          return responseJson({ error: 'Muitas tentativas de acesso. Aguarde 15 minutos e tente novamente.' }, 429, origin);
-        }
-        let passwordMatches = false;
-        if (credential) {
-          passwordMatches = await verifyPassword(body.password, credential);
-          if (!passwordMatches && !credential.recovery_email_verified && bootstrapPassword) {
-            passwordMatches = await passwordMatchesSecret(body.password, bootstrapPassword);
-          }
-        } else {
-          passwordMatches = await passwordMatchesSecret(body.password, bootstrapPassword);
-        }
-        if (body.username !== username || !passwordMatches) {
-          await env.DB.prepare('INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)')
-            .bind(ipHash, now)
-            .run();
-          return responseJson({ error: 'Usuário ou senha incorretos.' }, 401, origin);
-        }
-        await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash = ?').bind(ipHash).run();
-        const needsSetup = !credential?.recovery_email_verified;
-        return responseJson({
-          token: await createSession(
-            body.username,
-            secret,
-            needsSetup ? 'setup' : undefined,
-            credential?.updated_at,
-          ),
-          needsSetup,
-        }, 200, origin);
+      if (url.pathname === '/api/auth/google' && request.method === 'POST') {
+        return await authenticateGoogle(request, env, origin, url);
       }
 
       if (url.pathname.startsWith('/api/admin/')) return await handleAdmin(request, env, url, origin);
+      if (url.pathname.startsWith('/api/')) {
+        return responseJson({ error: 'Rota da API não encontrada.' }, 404, origin);
+      }
 
       if (request.method === 'GET') {
         if (url.pathname === '/') {
@@ -1278,8 +1154,8 @@ export default {
       return responseJson({ error: 'Rota não encontrada.' }, 404, origin);
     } catch (error) {
       console.error('Cloudflare Worker request failed', error);
-      if (error instanceof RecoveryEmailError) {
-        return responseJson({ error: error.message }, 503, origin);
+      if (error instanceof GoogleAuthError) {
+        return responseJson({ error: error.message }, error.status, origin);
       }
       return responseJson({ error: 'Não foi possível concluir a operação. Tente novamente.' }, 500, origin);
     }
