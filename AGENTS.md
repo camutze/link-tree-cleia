@@ -57,3 +57,40 @@ Antes de concluir alterações, valide os testes relevantes, revise `git diff`/`
 - `pages/cardapio.html`, `script/cardapio.js` — cardápio e pedidos.
 - `pages/admin.html`, `script/admin.js` — painel.
 - `tests/cloudflare-worker.test.mjs` — testes da API e do Worker.
+
+## Plano de execução (ideias de 2026-12-11)
+
+Origem: `anotações ideias.txt`. Execute nesta ordem: primeiro o que é rápido e não tem dependências. Cada etapa deve ter testes (`npm test`), versão de assets atualizada (`?v=N`), deploy e conferência em produção. Marque `[x]` ao concluir.
+
+### Etapa 1 — Disponibilidade rápida no painel (pequena)
+- [ ] Em `script/admin.js` (lista de produtos, ao lado do botão “Editar”), adicionar um botão/switch “Disponível/Indisponível” que alterna o produto sem abrir o formulário. Só no painel; o cardápio público continua apenas refletindo `disponivel`.
+- [ ] No Worker, criar `PATCH /api/admin/products/:id/availability` com corpo `{ "available": true|false }` (autenticado), que atualize somente `available`; incluir `PATCH` em `Access-Control-Allow-Methods`. Alternativa: reutilizar o `PUT` existente enviando o produto completo; a rota dedicada evita sobrescrever edições concorrentes.
+- [ ] Atualizar a interface de forma otimista, revertendo em caso de erro; testes da rota (auth, 404, valor inválido).
+
+### Etapa 2 — Botões visíveis na primeira tela do Linktree (pequena)
+- Problema: no celular, a logo (`h-36` + `pt-14` + título e subtítulos em `linktree.html`) ocupa a tela inteira e os botões ficam abaixo da dobra.
+- [ ] Reduzir a logo e os espaçamentos no mobile (por exemplo `h-24 w-24`, `pt-8`), compactar ou unir as linhas de slogan e manter os tamanhos maiores em `md:`/`lg:`.
+- [ ] Critério: em 360×640 e 390×844, pelo menos os dois primeiros botões (Cardápio e WhatsApp) aparecem sem rolar.
+
+### Etapa 3 — Logo mais dinâmica e bolinhas “mousefóbicas” (média, visual)
+- [ ] Animação da logo: entrada suave (escala/rotação leve) e reação ao toque/hover, além do `floaty` atual. Nada de efeito contínuo pesado.
+- [ ] Bolinhas (`.blob`) atrás da logo: ao aproximar o ponteiro, elas se afastam e voltam suavemente à posição original (JS com `pointermove` + `requestAnimationFrame` + `transform`). No celular, reagir ao toque.
+- [ ] Respeitar `prefers-reduced-motion` (desligar tudo), não bloquear cliques (`pointer-events: none` nas bolinhas) e não prejudicar a rolagem.
+- [ ] Colocar o código em um arquivo novo (`script/logo-fx.js`) carregado só pelo `linktree.html`.
+
+### Etapa 4 — Encomendas agendadas de bolos com aprovação e Google Agenda (grande)
+Decisões a confirmar com o usuário antes de começar:
+- O cliente escolhe data/horário de retirada ou entrega? Há antecedência mínima, limite por dia ou dias bloqueados?
+- O pedido agendado substitui o envio pelo WhatsApp ou é um fluxo paralelo? O cliente é avisado da aprovação/recusa (WhatsApp manual ou automático)?
+- Qual agenda Google: a da conta administradora já vinculada? Um calendário separado “Encomendas La Bolaria”?
+- Como o produto vira “sob agendamento”: flag por produto, por categoria ou para todos os bolos?
+
+Proposta técnica:
+- [ ] Migration nova (`0009_scheduled_orders.sql`): tabela `orders` (id, unit_id, nome e telefone do cliente, itens em JSON, subtotal, data/horário agendado, observações, status `pendente|aprovado|recusado|cancelado`, `calendar_event_id`, timestamps) e coluna `products.scheduled_only` (ou equivalente). Confirmar antes de aplicar no D1 remoto.
+- [ ] Cardápio: para produtos sob agendamento, sacola com seletor de data/horário e formulário de contato; `POST /api/orders` público com validação, limite de tamanho e proteção contra abuso (rate limit por IP/loja, como `login_attempts`, e opcionalmente Turnstile).
+- [ ] Painel: nova seção “Encomendas” com abas Pendentes e Aprovadas (e histórico), filtros por loja/data e ações aprovar, recusar e cancelar.
+- [ ] Google Agenda: ao aprovar, criar o evento; ao cancelar, removê-lo. Requer OAuth com escopo `https://www.googleapis.com/auth/calendar.events` e **refresh token** guardado no servidor. O login atual (Google Identity Services, apenas ID token) não serve para chamar a API. Implementar um fluxo separado “Conectar Google Agenda” (authorization code + `GOOGLE_CLIENT_SECRET` como secret do Worker, refresh token criptografado no D1 com chave derivada de um secret), restrito ao mesmo `sub` vinculado. Ativar a Calendar API e o escopo no projeto Google Cloud do Client ID atual e adicionar o redirect URI.
+- [ ] Incluir `orders` no backup/importação ZIP e cobrir com testes (criação pública, validação, transições de status, falha da API Google sem perder a aprovação, por exemplo com status `aprovado` + `calendar_sync_error`).
+
+### Etapa 5 — Domínio próprio (bloqueada)
+- [ ] Aguardar a Cleia comprar o domínio. Depois seguir “Usar outro domínio” no `README.md`: zona DNS na Cloudflare, Custom Domain no Worker, `ALLOWED_ORIGINS` em `wrangler.toml`, origem autorizada no OAuth Client do Google (e redirect URI da Etapa 4) e testes de `/`, `/<slug>`, `/pages/admin` e `/api/menu`. Manter `cleia.camutze.com` funcionando durante a transição.
