@@ -27,12 +27,13 @@ Leia este arquivo e o `README.md` antes de alterar o projeto. Responda ao usuár
 
 ## Estado da produção (última verificação: 2026-12-11)
 
-- Repositório: branch `main`; commit `58bb253` enviado para `origin/main`, incluindo o login Google e o handoff atualizado.
+- Repositório: branch `main`; login Google e documentação operacional publicados.
 - Worker `link-tree-cleia`, domínio `https://cleia.camutze.com` e endpoint alternativo `https://link-tree-cleia.camutze.workers.dev`.
 - D1 `la-bolaria-cardapio`, R2 `la-bolaria-cardapio`; confira IDs e bindings em `wrangler.toml`.
-- Migrations 0001–0008 aplicadas ao D1 remoto. `units`, `categories`, `products`, `admin_settings`, `login_attempts`, `admin_recovery_tokens`, `admin_credentials` e a nova `admin_google_account` estão vazias; a imagem de produto foi removida do R2. Não foi feito backup, conforme autorização.
-- Os secrets administrativos existentes foram preservados. `SESSION_SECRET` continua necessário; `ADMIN_PASSWORD` e `ADMIN_USERNAME` não serão usados pelo novo código. `admin_google_account` existe e ainda não tem conta vinculada.
-- Worker remoto na versão `d2dcb197-0582-4577-a4d4-5e483792d350` já serve a nova tela Google. `/api/auth/google/config` retorna 503: `GOOGLE_CLIENT_ID` e/ou `ADMIN_GOOGLE_EMAIL` ainda não estão configurados. Não há conta vinculada; configure as duas variáveis para habilitar o login.
+- Migrations 0001–0008 aplicadas ao D1 remoto. `units`, `categories`, `products`, `admin_settings`, `login_attempts`, `admin_recovery_tokens` e `admin_credentials` continuam vazias; `admin_google_account` agora tem a única conta autorizada vinculada. A imagem de produto foi removida do R2. Não foi feito backup, conforme autorização.
+- `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` estão configurados como variáveis de produção do Worker; `/api/auth/google/config` retorna 200 e o login foi testado com sucesso em `https://cleia.camutze.com/pages/admin`.
+- Os secrets legados `ADMIN_PASSWORD` e `ADMIN_USERNAME` foram removidos após validar o login Google. `SESSION_SECRET` foi preservado e continua necessário.
+- A página pública em `/` abre a lista de lojas, mas ela está vazia porque a limpeza anterior removeu as lojas. Crie a primeira loja pelo painel administrativo.
 
 ## Desenvolvimento e publicação
 

@@ -7,12 +7,13 @@ Permitir que somente uma conta Google autorizada acesse o painel. No primeiro lo
 ## Estado atual
 
 - Implementação local concluída; `npm test` passou (27 testes) e `npm run deploy:worker -- --dry-run` compilou sem publicar.
-- Migration `0008_single_google_admin.sql` aplicada ao D1 remoto. A tabela `admin_google_account` existe e está vazia; migrations 0001–0008 estão aplicadas.
-- A limpeza de produção autorizada anteriormente foi concluída sem backup: lojas, catálogo e a única imagem de produto foram removidos. Os secrets administrativos existentes foram preservados.
-- O código de login Google foi enviado para `main` no commit `5a85675`; este handoff foi atualizado no commit `58bb253`.
-- O Worker remoto está na versão `d2dcb197-0582-4577-a4d4-5e483792d350` e já serve a nova tela Google. `/api/auth/google/config` retorna 503 porque `GOOGLE_CLIENT_ID` e/ou `ADMIN_GOOGLE_EMAIL` ainda não estão configurados.
-- Nenhuma conta Google está vinculada; o login só ficará utilizável após configurar as duas variáveis do Worker.
-- `SESSION_SECRET` precisa permanecer configurado. `ADMIN_PASSWORD` e `ADMIN_USERNAME` ainda existem no ambiente, mas não são usados pelo novo código; remova-os após configurar e testar o login Google.
+- Migration `0008_single_google_admin.sql` aplicada ao D1 remoto. A tabela `admin_google_account` contém a conta Google vinculada; migrations 0001–0008 estão aplicadas.
+- A limpeza de produção autorizada anteriormente foi concluída sem backup: lojas, catálogo e a única imagem de produto foram removidos. `SESSION_SECRET` foi preservado; os secrets legados de usuário e senha foram removidos após validar o login Google.
+- O código de login Google foi enviado para `main`; o handoff e o estado operacional foram atualizados após validar a produção.
+- O OAuth Client ID Web e a origem `https://cleia.camutze.com` foram configurados no Google Cloud. As variáveis de produção `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` estão configuradas no Worker.
+- `/api/auth/google/config` retorna 200; o login Google foi testado e o painel abriu em `https://cleia.camutze.com/pages/admin`. A conta autorizada já está vinculada no D1 por seu `sub`.
+- Os secrets legados `ADMIN_PASSWORD` e `ADMIN_USERNAME` foram removidos após o teste bem-sucedido. `SESSION_SECRET` permanece configurado.
+- A limpeza anterior deixou a lista pública sem lojas e o catálogo sem produtos. Acessar `/` abre a lista vazia; crie a primeira loja pelo painel.
 
 ## Arquivos envolvidos
 
@@ -36,13 +37,12 @@ Permitir que somente uma conta Google autorizada acesse o painel. No primeiro lo
 
 - A primeira abordagem tentou usar Gmail API para enviar e-mails, porque o pedido inicial era recuperação de senha por e-mail. A decisão foi esclarecida depois: o Google deve ser o método exclusivo de login administrativo. A implementação de envio foi descartada; nenhuma senha de app ou credencial Gmail foi usada pelo código.
 - No primeiro teste da remoção do login antigo, `/api/auth/login` respondeu 200 porque uma rota desconhecida caía no binding de arquivos estáticos. O Worker agora devolve 404 JSON para rotas `/api/` não reconhecidas; os testes passaram depois da correção.
-- A validação visual no navegador local não foi possível porque `127.0.0.1:8787` recusou conexão (servidor local não estava rodando). A tela publicada foi conferida no navegador: ela mostra “Entrar com Google”, mas a integração de login ainda não pode ser testada porque falta configurar as variáveis.
+- A validação visual no navegador local não foi possível porque `127.0.0.1:8787` recusou conexão (servidor local não estava rodando). Na primeira visita à produção, o endpoint de configuração retornou 503 porque faltavam as variáveis do Worker; depois de configurá-las, o endpoint passou a retornar 200 e o login foi validado.
+- A primeira tentativa de login logo após criar o cliente OAuth informou que a origem ainda não estava autorizada. Após recarregar a página, o login foi concluído com sucesso.
 
 ## Próximos passos
 
-1. Criar no Google Cloud Console um OAuth Client ID do tipo **Web application** e incluir as origens JavaScript usadas pelo painel, especialmente `https://cleia.camutze.com` e, para desenvolvimento local, `http://127.0.0.1:8787`.
-2. No Cloudflare, configurar `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` como variáveis do Worker. Não enviar credenciais privadas pelo chat. Manter `SESSION_SECRET` como secret forte.
+1. Acessar `https://cleia.camutze.com/pages/admin` e criar a primeira loja; a lista pública em `/` está vazia até haver uma loja cadastrada.
+2. A sessão do painel dura 12 horas; depois, entrar novamente com a mesma conta Google autorizada.
 3. A migration 0008 já está aplicada; não reaplicá-la.
-4. Verificar que `/api/auth/google/config` retorna 200 depois de salvar as variáveis. Se o Cloudflare não publicar a alteração automaticamente, executar `npm run deploy:worker`.
-5. Testar login com a conta autorizada e confirmar que o D1 grava uma linha; testar que outra conta é recusada. Depois, remover os secrets antigos `ADMIN_PASSWORD` e `ADMIN_USERNAME`.
-6. Se a conta Google vinculada for perdida, não apague o D1 inteiro: atualize `ADMIN_GOOGLE_EMAIL`, execute `DELETE FROM admin_google_account;` no D1 remoto e faça login com a conta substituta. Isso preserva lojas e produtos; publique novamente apenas se a alteração das variáveis não atualizar o Worker.
+4. Se a conta Google vinculada for perdida, não apague o D1 inteiro: atualize `ADMIN_GOOGLE_EMAIL`, execute `DELETE FROM admin_google_account;` no D1 remoto e faça login com a conta substituta. Isso preserva lojas e produtos; publique novamente apenas se a alteração das variáveis não atualizar o Worker.
