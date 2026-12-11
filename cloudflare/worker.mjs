@@ -1,14 +1,29 @@
+import {
+  BackupArchiveError,
+  createBackupZipStream,
+  MAX_BACKUP_ARCHIVE_BYTES,
+  readBackupZip,
+} from './backup-archive.mjs';
+
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
-const IMAGE_TYPES = new Map([
-  ['image/jpeg', 'jpg'],
-  ['image/png', 'png'],
-  ['image/webp', 'webp'],
-]);
+const MAX_BACKUP_JSON_BYTES = 20 * 1024 * 1024;
+const BACKUP_CHUNK_BYTES = 25 * 1024 * 1024;
+const MAX_BACKUP_CHUNKS = Math.ceil(MAX_BACKUP_ARCHIVE_BYTES / BACKUP_CHUNK_BYTES);
+const BACKUP_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+const PASSWORD_HASH_ITERATIONS = 100_000;
+const RECOVERY_TOKEN_TTL_SECONDS = 30 * 60;
 const RESERVED_UNIT_SLUGS = new Set([
   'api', 'assets', 'cardapio', 'css', 'favicon', 'index', 'linktree', 'media', 'pages', 'script', 'src',
 ]);
+
+class RecoveryEmailError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'RecoveryEmailError';
+  }
+}
+
 function responseJson(data, status, origin) {
   const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8' });
   addCorsHeaders(headers, origin);
@@ -59,12 +74,223 @@ async function signature(payload, secret) {
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)));
 }
 
-async function createSession(username, secret) {
+function isLocalDevelopment(url) {
+  return url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+}
+
+function sessionSecret(env, url) {
+  return env.SESSION_SECRET || (isLocalDevelopment(url) ? 'local-development-session-secret-do-not-use-in-production' : '');
+}
+
+async function createSession(username, secret, scope, credentialVersion) {
   const payload = base64UrlEncode(JSON.stringify({
     sub: username,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    ...(scope ? { scope } : {}),
+    ...(credentialVersion ? { credentialVersion } : {}),
   }));
   return `${payload}.${base64UrlEncode(await signature(payload, secret))}`;
+}
+
+async function hashPassword(password, salt = crypto.getRandomValues(new Uint8Array(16))) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const hash = new Uint8Array(await crypto.subtle.deriveBits({
+    name: 'PBKDF2',
+    hash: 'SHA-256',
+    salt,
+    iterations: PASSWORD_HASH_ITERATIONS,
+  }, key, 256));
+  return { salt: base64UrlEncode(salt), hash: base64UrlEncode(hash) };
+}
+
+async function verifyPassword(password, credential) {
+  const stored = base64UrlDecode(credential.password_hash);
+  const calculated = base64UrlDecode((await hashPassword(password, base64UrlDecode(credential.password_salt))).hash);
+  if (stored.length !== calculated.length) return false;
+  let difference = 0;
+  for (let index = 0; index < stored.length; index += 1) difference |= stored[index] ^ calculated[index];
+  return difference === 0;
+}
+
+async function passwordMatchesSecret(password, expectedPassword) {
+  const [provided, expected] = await Promise.all([
+    crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)),
+    crypto.subtle.digest('SHA-256', new TextEncoder().encode(expectedPassword)),
+  ]);
+  const given = new Uint8Array(provided);
+  const actual = new Uint8Array(expected);
+  let difference = given.length ^ actual.length;
+  for (let index = 0; index < given.length; index += 1) difference |= given[index] ^ actual[index];
+  return difference === 0;
+}
+
+async function hashRecoveryToken(token) {
+  return base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
+}
+
+async function createRecoveryToken(env, purpose) {
+  const token = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)));
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare('DELETE FROM admin_recovery_tokens WHERE purpose = ?').bind(purpose).run();
+  await env.DB.prepare(
+    'INSERT INTO admin_recovery_tokens (token_hash, purpose, expires_at, created_at) VALUES (?, ?, ?, ?)',
+  ).bind(await hashRecoveryToken(token), purpose, now + RECOVERY_TOKEN_TTL_SECONDS, now).run();
+  return token;
+}
+
+async function sendRecoveryEmail(env, origin, email, purpose, token) {
+  if (!env.RESEND_API_KEY || !env.RESEND_FROM_EMAIL) {
+    throw new RecoveryEmailError('Configure RESEND_API_KEY e RESEND_FROM_EMAIL para habilitar a recuperação por e-mail.');
+  }
+  if (!origin) throw new RecoveryEmailError('Acesse a configuração pelo domínio autorizado do painel.');
+  const verification = purpose === 'verify_email';
+  const query = verification ? 'verifyRecovery' : 'resetPassword';
+  const actionUrl = new URL(`/pages/admin.html?${query}=${encodeURIComponent(token)}`, origin).toString();
+  const actionLabel = verification ? 'Confirmar e-mail de recuperação' : 'Redefinir senha';
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: env.RESEND_FROM_EMAIL,
+      to: [email],
+      subject: verification ? 'Confirme seu e-mail de recuperação' : 'Redefinição da senha do painel',
+      html: `<p>Use o link abaixo. Ele é válido por 30 minutos e pode ser usado uma única vez.</p><p><a href="${actionUrl}">${actionLabel}</a></p>`,
+    }),
+  });
+  if (!response.ok) {
+    console.error('Resend rejected an account recovery email', response.status);
+    throw new RecoveryEmailError('O serviço de e-mail não aceitou a mensagem. Verifique a configuração do Resend.');
+  }
+}
+
+async function getAdminCredential(env) {
+  return env.DB.prepare(
+    'SELECT password_salt, password_hash, recovery_email, recovery_email_verified, updated_at FROM admin_credentials WHERE id = 1',
+  ).first();
+}
+
+function isValidEmail(email) {
+  return typeof email === 'string'
+    && email.length <= 254
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+async function completeAdminSetup(request, env, origin) {
+  const body = await readJson(request);
+  if (!body || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+    return responseJson({ error: 'A nova senha deve ter entre 12 e 128 caracteres.' }, 400, origin);
+  }
+  if (body.password !== body.confirmPassword) {
+    return responseJson({ error: 'As senhas não conferem.' }, 400, origin);
+  }
+  const email = typeof body.recoveryEmail === 'string' ? body.recoveryEmail.trim().toLowerCase() : '';
+  const confirmedEmail = typeof body.confirmRecoveryEmail === 'string'
+    ? body.confirmRecoveryEmail.trim().toLowerCase()
+    : '';
+  if (!isValidEmail(email) || email !== confirmedEmail) {
+    return responseJson({ error: 'Informe um e-mail válido e confirme-o corretamente.' }, 400, origin);
+  }
+  if (!origin) {
+    return responseJson({ error: 'Acesse a configuração pelo domínio autorizado do painel.' }, 400, origin);
+  }
+
+  const password = await hashPassword(body.password);
+  await env.DB.prepare(
+    `INSERT INTO admin_credentials (id, password_salt, password_hash, recovery_email, recovery_email_verified, updated_at)
+     VALUES (1, ?, ?, ?, 0, ?)
+     ON CONFLICT(id) DO UPDATE SET password_salt = excluded.password_salt,
+       password_hash = excluded.password_hash, recovery_email = excluded.recovery_email,
+       recovery_email_verified = 0, updated_at = excluded.updated_at`,
+  ).bind(password.salt, password.hash, email, Date.now()).run();
+  await env.DB.prepare('DELETE FROM admin_recovery_tokens').run();
+  const token = await createRecoveryToken(env, 'verify_email');
+  await sendRecoveryEmail(env, origin, email, 'verify_email', token);
+  return responseJson({ ok: true }, 200, origin);
+}
+
+async function verifyRecoveryEmail(request, env, origin) {
+  const body = await readJson(request);
+  if (!body || typeof body.token !== 'string' || body.token.length > 100) {
+    return responseJson({ error: 'O link de confirmação é inválido ou expirou.' }, 400, origin);
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const tokenHash = await hashRecoveryToken(body.token);
+  const result = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE admin_credentials SET recovery_email_verified = 1, updated_at = ?
+       WHERE id = 1 AND EXISTS (
+         SELECT 1 FROM admin_recovery_tokens
+         WHERE token_hash = ? AND purpose = 'verify_email' AND expires_at >= ?
+       )`,
+    ).bind(Date.now(), tokenHash, now),
+    env.DB.prepare(
+      "DELETE FROM admin_recovery_tokens WHERE token_hash = ? AND purpose = 'verify_email'",
+    ).bind(tokenHash),
+  ]);
+  if (!result[0]?.meta?.changes) {
+    return responseJson({ error: 'O link de confirmação é inválido ou expirou.' }, 400, origin);
+  }
+  return responseJson({ ok: true }, 200, origin);
+}
+
+async function requestPasswordReset(request, env, origin, url) {
+  const secret = sessionSecret(env, url);
+  if (!secret) return responseJson({ error: 'A autenticação do painel não está configurada.' }, 503, origin);
+  const now = Math.floor(Date.now() / 1000);
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const ipHash = base64UrlEncode(await signature(clientIp, secret));
+  const recentAttempts = await env.DB.prepare(
+    'SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash = ? AND attempted_at > ?',
+  ).bind(ipHash, now - 900).first();
+  if (recentAttempts?.count >= 3) {
+    return responseJson({ error: 'Muitas solicitações. Aguarde 15 minutos e tente novamente.' }, 429, origin);
+  }
+  await env.DB.prepare('INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)')
+    .bind(ipHash, now).run();
+
+  const credential = await getAdminCredential(env);
+  if (credential?.recovery_email_verified) {
+    const token = await createRecoveryToken(env, 'password_reset');
+    await sendRecoveryEmail(env, origin, credential.recovery_email, 'password_reset', token);
+  }
+  return responseJson({
+    ok: true,
+    message: 'Se a conta tiver um e-mail de recuperação confirmado, enviaremos um link válido por 30 minutos.',
+  }, 200, origin);
+}
+
+async function resetAdminPassword(request, env, origin) {
+  const body = await readJson(request);
+  if (!body || typeof body.token !== 'string' || body.token.length > 100
+    || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) {
+    return responseJson({ error: 'O link é inválido ou expirou, ou a nova senha não atende aos requisitos.' }, 400, origin);
+  }
+  if (body.password !== body.confirmPassword) {
+    return responseJson({ error: 'As senhas não conferem.' }, 400, origin);
+  }
+  const tokenHash = await hashRecoveryToken(body.token);
+  const password = await hashPassword(body.password);
+  const now = Math.floor(Date.now() / 1000);
+  const result = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE admin_credentials SET password_salt = ?, password_hash = ?, updated_at = ?
+       WHERE id = 1 AND recovery_email_verified = 1 AND EXISTS (
+         SELECT 1 FROM admin_recovery_tokens
+         WHERE token_hash = ? AND purpose = 'password_reset' AND expires_at >= ?
+       )`,
+    ).bind(password.salt, password.hash, Date.now(), tokenHash, now),
+    env.DB.prepare(
+      "DELETE FROM admin_recovery_tokens WHERE token_hash = ? AND purpose = 'password_reset'",
+    ).bind(tokenHash),
+    env.DB.prepare("DELETE FROM admin_recovery_tokens WHERE purpose = 'password_reset'"),
+  ]);
+  if (!result[0]?.meta?.changes) {
+    return responseJson({ error: 'O link é inválido ou expirou.' }, 400, origin);
+  }
+  return responseJson({ ok: true }, 200, origin);
 }
 
 async function readSession(request, secret) {
@@ -131,7 +357,7 @@ async function getMenu(env, apiOrigin) {
   const [categoryResult, productResult, unitResult] = await Promise.all([
     env.DB.prepare('SELECT id, name, icon, shape, color, description, position FROM categories ORDER BY position, name').all(),
     env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
-    env.DB.prepare('SELECT id, name, slug, whatsapp, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url FROM units ORDER BY position, name').all(),
+    env.DB.prepare('SELECT id, name, slug, whatsapp, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, custom_links FROM units ORDER BY position, name').all(),
   ]);
   return {
     categories: (categoryResult.results || []).map((row) => ({
@@ -143,18 +369,27 @@ async function getMenu(env, apiOrigin) {
       descricao: row.description,
     })),
     products: (productResult.results || []).map((row) => productForClient(row, apiOrigin)),
-    units: (unitResult.results || []).map((row) => ({
-      id: row.id,
-      nome: row.name,
-      slug: row.slug,
-      whatsapp: row.whatsapp,
-      locationUrl: row.location_url,
-      instagramUrl: row.instagram_url,
-      delivery99Url: row.delivery99_url,
-      ifoodUrl: row.ifood_url,
-      yoogaUrl: row.yooga_url,
-      facebookUrl: row.facebook_url,
-    })),
+    units: (unitResult.results || []).map((row) => {
+      let customLinks = [];
+      try { customLinks = JSON.parse(row.custom_links || '[]'); } catch { console.error('Invalid custom store links JSON', row.id); }
+      if (!Array.isArray(customLinks)) {
+        console.error('Custom store links must be an array', row.id);
+        customLinks = [];
+      }
+      return {
+        id: row.id,
+        nome: row.name,
+        slug: row.slug,
+        whatsapp: row.whatsapp,
+        locationUrl: row.location_url,
+        instagramUrl: row.instagram_url,
+        delivery99Url: row.delivery99_url,
+        ifoodUrl: row.ifood_url,
+        yoogaUrl: row.yooga_url,
+        facebookUrl: row.facebook_url,
+        customLinks,
+      };
+    }),
   };
 }
 
@@ -193,6 +428,20 @@ function validUnitSlug(value) {
     && !RESERVED_UNIT_SLUGS.has(value);
 }
 
+function validateCustomLinks(value) {
+  if (!Array.isArray(value) || value.length > 20) {
+    return 'Cada loja pode ter até 20 botões personalizados.';
+  }
+  for (const link of value) {
+    if (!link || typeof link.title !== 'string' || !link.title.trim() || link.title.trim().length > 60
+      || typeof link.url !== 'string' || link.url.length > 500 || !isHttpsUrl(link.url.trim())
+      || typeof link.icon !== 'string' || !/^[a-z0-9-]{1,40}$/i.test(link.icon)) {
+      return 'Informe um nome, link HTTPS e ícone válido para cada botão personalizado.';
+    }
+  }
+  return null;
+}
+
 function validBackupRows(backup) {
   if (!backup || backup.format !== 'la-bolaria-d1-backup' || backup.version !== 1
     || !backup.tables || typeof backup.tables !== 'object') {
@@ -214,6 +463,15 @@ function validBackupRows(backup) {
       || !Number.isSafeInteger(unit.position) || unit.position < 0) {
       return 'Uma ou mais lojas do backup são inválidas.';
     }
+    if (unit.custom_links !== undefined && typeof unit.custom_links !== 'string') {
+      return 'Os botões personalizados de uma loja do backup são inválidos.';
+    }
+    let customLinks;
+    try { customLinks = JSON.parse(unit.custom_links ?? '[]'); } catch {
+      return 'Os botões personalizados de uma loja do backup são inválidos.';
+    }
+    const customLinksError = validateCustomLinks(customLinks);
+    if (customLinksError) return customLinksError;
     unitIds.add(unit.id);
     unitSlugs.add(unit.slug);
     for (const field of ['location_url', 'instagram_url', 'delivery99_url', 'ifood_url', 'yooga_url', 'facebook_url']) {
@@ -282,16 +540,143 @@ function validBackupRows(backup) {
 
 async function readBackup(request) {
   const declaredSize = Number(request.headers.get('Content-Length') || 0);
-  if (declaredSize > MAX_BACKUP_BYTES) return { error: 'O arquivo de backup excede 20 MB.' };
+  if (declaredSize > MAX_BACKUP_JSON_BYTES) return { error: 'O arquivo JSON excede 20 MB.' };
   const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_BACKUP_BYTES) {
-    return { error: 'O arquivo de backup excede 20 MB.' };
+  if (new TextEncoder().encode(text).byteLength > MAX_BACKUP_JSON_BYTES) {
+    return { error: 'O arquivo JSON excede 20 MB.' };
   }
   try {
     return { backup: JSON.parse(text) };
   } catch {
     return { error: 'O arquivo não contém JSON válido.' };
   }
+}
+
+async function replaceBackup(env, backup, stagedImages = new Map()) {
+  const { units, categories, products, admin_settings: settings } = backup.tables;
+  const imageKeyMap = new Map(stagedImages);
+  const restoredProducts = products.map((product) => ({
+    ...product,
+    image_key: imageKeyMap.get(product.image_key) || product.image_key,
+  }));
+  const statements = [
+    env.DB.prepare('DELETE FROM products'),
+    env.DB.prepare('DELETE FROM categories'),
+    env.DB.prepare('DELETE FROM units'),
+    env.DB.prepare('DELETE FROM admin_settings'),
+    env.DB.prepare('DELETE FROM login_attempts'),
+    env.DB.prepare(
+      'INSERT INTO units (id, name, whatsapp, position, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, slug, custom_links) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.whatsapp\'), json_extract(value, \'$.position\'), json_extract(value, \'$.location_url\'), json_extract(value, \'$.instagram_url\'), json_extract(value, \'$.delivery99_url\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.yooga_url\'), json_extract(value, \'$.facebook_url\'), json_extract(value, \'$.slug\'), COALESCE(json_extract(value, \'$.custom_links\'), \'[]\') FROM json_each(?)',
+    ).bind(JSON.stringify(units)),
+    env.DB.prepare(
+      'INSERT INTO categories (id, name, icon, shape, color, description, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.icon\'), json_extract(value, \'$.shape\'), json_extract(value, \'$.color\'), json_extract(value, \'$.description\'), json_extract(value, \'$.position\') FROM json_each(?)',
+    ).bind(JSON.stringify(categories)),
+    env.DB.prepare(
+      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\'), json_extract(value, \'$.art\') FROM json_each(?)',
+    ).bind(JSON.stringify(restoredProducts)),
+    env.DB.prepare(
+      'INSERT INTO admin_settings (key, value) SELECT json_extract(value, \'$.key\'), json_extract(value, \'$.value\') FROM json_each(?)',
+    ).bind(JSON.stringify(settings)),
+  ];
+  await env.DB.batch(statements);
+  return {
+    units: units.length,
+    categories: categories.length,
+    products: products.length,
+    images: stagedImages.size,
+  };
+}
+
+function backupChunkKey(uploadId, index) {
+  return `backup-uploads/${uploadId}/${index}.part`;
+}
+
+async function readLimitedBody(request, limit) {
+  const declaredBytes = Number(request.headers.get('Content-Length') || 0);
+  if (declaredBytes > limit) return { error: 'O bloco enviado excede o limite permitido.' };
+  if (!request.body) return { error: 'O bloco enviado está vazio.' };
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return { error: 'O bloco enviado excede o limite permitido.' };
+    }
+    chunks.push(value);
+  }
+  if (!size) return { error: 'O bloco enviado está vazio.' };
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes };
+}
+
+function backupChunksStream(imageBucket, uploadId, chunkCount) {
+  let index = 0;
+  let reader;
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        while (true) {
+          if (reader) {
+            const { value, done } = await reader.read();
+            if (!done) {
+              controller.enqueue(value);
+              return;
+            }
+            reader.releaseLock();
+            reader = null;
+            index += 1;
+          }
+          if (index >= chunkCount) {
+            controller.close();
+            return;
+          }
+          const object = await imageBucket.get(backupChunkKey(uploadId, index));
+          if (!object?.body) throw new Error('Uma parte do backup temporário não foi encontrada.');
+          reader = object.body.getReader();
+        }
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      if (reader) await reader.cancel();
+    },
+  });
+}
+
+async function deleteBackupChunks(imageBucket, uploadId) {
+  const results = await Promise.allSettled(
+    Array.from({ length: MAX_BACKUP_CHUNKS }, (_, index) => imageBucket.delete(backupChunkKey(uploadId, index))),
+  );
+  const failed = results.filter((result) => result.status === 'rejected').length;
+  if (failed) console.error('Unable to remove temporary backup chunks from R2', failed);
+}
+
+async function removeExpiredBackupChunks(imageBucket) {
+  const cutoff = Date.now() - BACKUP_UPLOAD_TTL_MS;
+  let cursor;
+  do {
+    const page = await imageBucket.list({ prefix: 'backup-uploads/', cursor, limit: 1000 });
+    const expiredKeys = (page.objects || [])
+      .filter((object) => object.uploaded && new Date(object.uploaded).getTime() < cutoff)
+      .map((object) => object.key);
+    const results = await Promise.allSettled(expiredKeys.map((key) => imageBucket.delete(key)));
+    if (results.some((result) => result.status === 'rejected')) {
+      throw new Error('Não foi possível limpar backups temporários expirados do R2.');
+    }
+    if (!page.truncated || !page.cursor) break;
+    cursor = page.cursor;
+  } while (true);
 }
 
 function categoryIcon(value) {
@@ -340,11 +725,103 @@ async function imageResponse(request, env, key, origin, ctx) {
 }
 
 async function handleAdmin(request, env, url, origin) {
-  const session = await readSession(request, env.SESSION_SECRET);
+  const secret = sessionSecret(env, url);
+  const session = await readSession(request, secret);
   if (!session) return responseJson({ error: 'Sessão inválida ou expirada. Entre novamente.' }, 401, origin);
 
+  const credential = await getAdminCredential(env);
+  if (session.scope === 'setup') {
+    if (credential?.recovery_email_verified) {
+      return responseJson({ error: 'A configuração inicial já foi concluída. Entre novamente.' }, 401, origin);
+    }
+    if (url.pathname === '/api/admin/session' && request.method === 'GET') {
+      return responseJson({ username: session.sub, needsSetup: true }, 200, origin);
+    }
+    if (url.pathname === '/api/admin/account/setup' && request.method === 'POST') {
+      return completeAdminSetup(request, env, origin);
+    }
+    return responseJson({ error: 'Finalize a configuração inicial da conta antes de usar o painel.' }, 403, origin);
+  }
+
+  if (!credential?.recovery_email_verified
+    || session.credentialVersion !== credential.updated_at) {
+    return responseJson({ error: 'Entre novamente para concluir a segurança da conta.' }, 401, origin);
+  }
+
   if (url.pathname === '/api/admin/session' && request.method === 'GET') {
-    return responseJson({ username: session.sub }, 200, origin);
+    return responseJson({ username: session.sub, needsSetup: false }, 200, origin);
+  }
+
+  if (url.pathname === '/api/admin/backup/import/start' && request.method === 'POST') {
+    await removeExpiredBackupChunks(env.IMAGES);
+    return responseJson({
+      uploadId: crypto.randomUUID(),
+      chunkBytes: BACKUP_CHUNK_BYTES,
+    }, 201, origin);
+  }
+
+  const uploadChunkMatch = url.pathname.match(/^\/api\/admin\/backup\/import\/chunk\/([a-f0-9-]{36})\/(\d+)$/i);
+  if (uploadChunkMatch && request.method === 'PUT') {
+    const index = Number(uploadChunkMatch[2]);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= MAX_BACKUP_CHUNKS) {
+      return responseJson({ error: 'Número de parte do backup inválido.' }, 400, origin);
+    }
+    const result = await readLimitedBody(request, BACKUP_CHUNK_BYTES);
+    if (result.error) return responseJson({ error: result.error }, 413, origin);
+    await env.IMAGES.put(backupChunkKey(uploadChunkMatch[1], index), result.bytes, {
+      httpMetadata: { contentType: 'application/octet-stream' },
+    });
+    return responseJson({ ok: true }, 201, origin);
+  }
+
+  const cancelUploadMatch = url.pathname.match(/^\/api\/admin\/backup\/import\/cancel\/([a-f0-9-]{36})$/i);
+  if (cancelUploadMatch && request.method === 'DELETE') {
+    await deleteBackupChunks(env.IMAGES, cancelUploadMatch[1]);
+    return responseJson({ ok: true }, 200, origin);
+  }
+
+  if (url.pathname === '/api/admin/backup/import/complete' && request.method === 'POST') {
+    const body = await readJson(request);
+    if (!body || typeof body.uploadId !== 'string' || !/^[a-f0-9-]{36}$/i.test(body.uploadId)
+      || !Number.isSafeInteger(body.size) || body.size <= 0 || body.size > MAX_BACKUP_ARCHIVE_BYTES
+      || !Number.isSafeInteger(body.chunks)) {
+      return responseJson({ error: 'Dados de envio do backup inválidos.' }, 400, origin);
+    }
+    const expectedChunks = Math.ceil(body.size / BACKUP_CHUNK_BYTES);
+    if (body.chunks !== expectedChunks || expectedChunks > MAX_BACKUP_CHUNKS) {
+      await deleteBackupChunks(env.IMAGES, body.uploadId);
+      return responseJson({ error: 'O número de partes do backup não corresponde ao tamanho do arquivo.' }, 400, origin);
+    }
+
+    let archive;
+    let keepImages = false;
+    try {
+      for (let index = 0; index < expectedChunks; index += 1) {
+        const chunk = await env.IMAGES.head(backupChunkKey(body.uploadId, index));
+        const expectedSize = Math.min(BACKUP_CHUNK_BYTES, body.size - index * BACKUP_CHUNK_BYTES);
+        if (!chunk || chunk.size !== expectedSize) {
+          return responseJson({ error: 'O envio do backup está incompleto. Tente novamente.' }, 400, origin);
+        }
+      }
+
+      archive = await readBackupZip(
+        backupChunksStream(env.IMAGES, body.uploadId, expectedChunks),
+        body.size,
+        env.IMAGES,
+        validBackupRows,
+      );
+      const validationError = validBackupRows(archive.backup);
+      if (validationError) return responseJson({ error: validationError }, 400, origin);
+      const imported = await replaceBackup(env, archive.backup, archive.stagedImages);
+      keepImages = true;
+      return responseJson({ ok: true, imported }, 200, origin);
+    } catch (error) {
+      if (error instanceof BackupArchiveError) return responseJson({ error: error.message }, error.status, origin);
+      throw error;
+    } finally {
+      if (archive) await archive.cleanup(keepImages);
+      await deleteBackupChunks(env.IMAGES, body.uploadId);
+    }
   }
 
   if (url.pathname === '/api/admin/backup/export' && request.method === 'GET') {
@@ -365,50 +842,71 @@ async function handleAdmin(request, env, url, origin) {
         admin_settings: settings.results || [],
       },
     };
-    const body = JSON.stringify(backup);
-    if (new TextEncoder().encode(body).byteLength > MAX_BACKUP_BYTES) {
-      return responseJson({ error: 'O backup excede o limite de 20 MB para importação.' }, 413, origin);
+    const backupJson = JSON.stringify(backup);
+    const backupBytes = new TextEncoder().encode(backupJson).byteLength;
+    if (backupBytes > MAX_BACKUP_JSON_BYTES) {
+      return responseJson({ error: 'Os dados JSON do backup excedem o limite de 20 MB.' }, 413, origin);
+    }
+    const validationError = validBackupRows(backup);
+    if (validationError) return responseJson({ error: `Não foi possível exportar: ${validationError}` }, 500, origin);
+
+    const imageKeys = [...new Set((products.results || [])
+      .map((product) => product.image_key)
+      .filter((key) => typeof key === 'string' && key))];
+    let estimatedBytes = backupBytes + 120;
+    for (const imageKey of imageKeys) {
+      const image = await env.IMAGES.head(imageKey);
+      if (!image) return responseJson({ error: `A foto ${imageKey} não foi encontrada no armazenamento.` }, 409, origin);
+      estimatedBytes += image.size + 120 + 2 * `images/${imageKey}`.length;
+      if (estimatedBytes > MAX_BACKUP_ARCHIVE_BYTES) {
+        return responseJson({ error: 'O backup ZIP excederia o limite de 150 MB.' }, 413, origin);
+      }
     }
     const headers = new Headers({
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="la-bolaria-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="la-bolaria-backup-${new Date().toISOString().slice(0, 10)}.zip"`,
       'Cache-Control': 'no-store',
     });
     addCorsHeaders(headers, origin);
-    return new Response(body, { status: 200, headers });
+    return new Response(createBackupZipStream(backupJson, imageKeys, env.IMAGES), { status: 200, headers });
   }
 
   if (url.pathname === '/api/admin/backup/import' && request.method === 'POST') {
-    const result = await readBackup(request);
-    if (result.error) return responseJson({ error: result.error }, 400, origin);
-    const validationError = validBackupRows(result.backup);
-    if (validationError) return responseJson({ error: validationError }, 400, origin);
+    const contentType = request.headers.get('Content-Type') || '';
+    let backup;
+    let archive;
+    if (/^application\/(x-)?zip(?:;|$)/i.test(contentType)) {
+      try {
+        archive = await readBackupZip(
+          request.body,
+          Number(request.headers.get('Content-Length') || 0),
+          env.IMAGES,
+          validBackupRows,
+        );
+        backup = archive.backup;
+      } catch (error) {
+        if (error instanceof BackupArchiveError) return responseJson({ error: error.message }, error.status, origin);
+        throw error;
+      }
+    } else {
+      const result = await readBackup(request);
+      if (result.error) return responseJson({ error: result.error }, 400, origin);
+      backup = result.backup;
+    }
 
-    const { units, categories, products, admin_settings: settings } = result.backup.tables;
-    const statements = [
-      env.DB.prepare('DELETE FROM products'),
-      env.DB.prepare('DELETE FROM categories'),
-      env.DB.prepare('DELETE FROM units'),
-      env.DB.prepare('DELETE FROM admin_settings'),
-      env.DB.prepare('DELETE FROM login_attempts'),
-    ];
-    statements.push(env.DB.prepare(
-      'INSERT INTO units (id, name, whatsapp, position, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, slug) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.whatsapp\'), json_extract(value, \'$.position\'), json_extract(value, \'$.location_url\'), json_extract(value, \'$.instagram_url\'), json_extract(value, \'$.delivery99_url\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.yooga_url\'), json_extract(value, \'$.facebook_url\'), json_extract(value, \'$.slug\') FROM json_each(?)',
-    ).bind(JSON.stringify(units)));
-    statements.push(env.DB.prepare(
-      'INSERT INTO categories (id, name, icon, shape, color, description, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.icon\'), json_extract(value, \'$.shape\'), json_extract(value, \'$.color\'), json_extract(value, \'$.description\'), json_extract(value, \'$.position\') FROM json_each(?)',
-    ).bind(JSON.stringify(categories)));
-    statements.push(env.DB.prepare(
-      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\'), json_extract(value, \'$.art\') FROM json_each(?)',
-    ).bind(JSON.stringify(products)));
-    statements.push(env.DB.prepare(
-      'INSERT INTO admin_settings (key, value) SELECT json_extract(value, \'$.key\'), json_extract(value, \'$.value\') FROM json_each(?)',
-    ).bind(JSON.stringify(settings)));
-    await env.DB.batch(statements);
-    return responseJson({
-      ok: true,
-      imported: { units: units.length, categories: categories.length, products: products.length },
-    }, 200, origin);
+    const validationError = validBackupRows(backup);
+    if (validationError) {
+      if (archive) await archive.cleanup();
+      return responseJson({ error: validationError }, 400, origin);
+    }
+    let keepImages = false;
+    try {
+      const imported = await replaceBackup(env, backup, archive?.stagedImages);
+      keepImages = true;
+      return responseJson({ ok: true, imported }, 200, origin);
+    } finally {
+      if (archive) await archive.cleanup(keepImages);
+    }
   }
 
   if (url.pathname === '/api/admin/seed' && request.method === 'POST') {
@@ -524,10 +1022,20 @@ async function handleAdmin(request, env, url, origin) {
       }
       urlValues.push(value.trim());
     }
+    let customLinksJson = null;
+    if (body.customLinks !== undefined) {
+      const customLinksError = validateCustomLinks(body.customLinks);
+      if (customLinksError) return responseJson({ error: customLinksError }, 400, origin);
+      customLinksJson = JSON.stringify(body.customLinks.map((link) => ({
+        title: link.title.trim(),
+        url: link.url.trim(),
+        icon: link.icon.trim(),
+      })));
+    }
     const result = await env.DB.prepare(
-      'UPDATE units SET whatsapp = ?, location_url = COALESCE(?, location_url), instagram_url = COALESCE(?, instagram_url), delivery99_url = COALESCE(?, delivery99_url), ifood_url = COALESCE(?, ifood_url), yooga_url = COALESCE(?, yooga_url), facebook_url = COALESCE(?, facebook_url) WHERE id = ?',
+      'UPDATE units SET whatsapp = ?, location_url = COALESCE(?, location_url), instagram_url = COALESCE(?, instagram_url), delivery99_url = COALESCE(?, delivery99_url), ifood_url = COALESCE(?, ifood_url), yooga_url = COALESCE(?, yooga_url), facebook_url = COALESCE(?, facebook_url), custom_links = COALESCE(?, custom_links) WHERE id = ?',
     )
-      .bind(whatsapp, ...urlValues, unitMatch[1])
+      .bind(whatsapp, ...urlValues, customLinksJson, unitMatch[1])
       .run();
     if (!result.meta?.changes) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
     return responseJson({ ok: true }, 200, origin);
@@ -611,10 +1119,10 @@ async function handleAdmin(request, env, url, origin) {
   if (url.pathname === '/api/admin/upload' && request.method === 'POST') {
     const form = await request.formData();
     const file = form.get('image');
-    if (!(file instanceof File) || !IMAGE_TYPES.has(file.type) || file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
-      return responseJson({ error: 'Envie uma imagem JPG, PNG ou WebP de até 5 MB.' }, 400, origin);
+    if (!(file instanceof File) || file.type !== 'image/webp' || file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
+      return responseJson({ error: 'Envie uma imagem convertida para WebP de até 5 MB.' }, 400, origin);
     }
-    const key = `products/${crypto.randomUUID()}.${IMAGE_TYPES.get(file.type)}`;
+    const key = `products/${crypto.randomUUID()}.webp`;
     await env.IMAGES.put(key, file.stream(), {
       httpMetadata: {
         contentType: file.type,
@@ -675,10 +1183,29 @@ export default {
         return responseJson(await getMenu(env, url.origin), 200, origin);
       }
 
+      if (url.pathname === '/api/auth/verify-recovery-email' && request.method === 'POST') {
+        return await verifyRecoveryEmail(request, env, origin);
+      }
+
+      if (url.pathname === '/api/auth/request-password-reset' && request.method === 'POST') {
+        return await requestPasswordReset(request, env, origin, url);
+      }
+
+      if (url.pathname === '/api/auth/reset-password' && request.method === 'POST') {
+        return await resetAdminPassword(request, env, origin);
+      }
+
       if (url.pathname === '/api/auth/login' && request.method === 'POST') {
-        if (!env.ADMIN_USERNAME || !env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 12
-          || !env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
-          return responseJson({ error: 'Configure usuário, senha com pelo menos 12 caracteres e SESSION_SECRET com pelo menos 32 caracteres.' }, 503, origin);
+        const secret = sessionSecret(env, url);
+        const credential = await getAdminCredential(env);
+        const username = env.ADMIN_USERNAME || 'admin';
+        const bootstrapPassword = env.ADMIN_PASSWORD || (isLocalDevelopment(url) ? 'admin' : '');
+        if (!secret || (!isLocalDevelopment(url) && secret.length < 32)
+          || (!credential && !bootstrapPassword)
+          || (!credential && !isLocalDevelopment(url) && bootstrapPassword.length < 12)) {
+          return responseJson({
+            error: 'Configure ADMIN_PASSWORD como segredo temporário forte e SESSION_SECRET com pelo menos 32 caracteres antes do primeiro acesso.',
+          }, 503, origin);
         }
         const body = await readJson(request);
         if (!body || typeof body.username !== 'string' || typeof body.password !== 'string') {
@@ -686,7 +1213,7 @@ export default {
         }
         const now = Math.floor(Date.now() / 1000);
         const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-        const ipHash = base64UrlEncode(await signature(clientIp, env.SESSION_SECRET));
+        const ipHash = base64UrlEncode(await signature(clientIp, secret));
         await env.DB.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(now - 86400).run();
         const recentAttempts = await env.DB.prepare(
           'SELECT COUNT(*) AS count FROM login_attempts WHERE ip_hash = ? AND attempted_at > ?',
@@ -694,22 +1221,32 @@ export default {
         if (recentAttempts?.count >= 10) {
           return responseJson({ error: 'Muitas tentativas de acesso. Aguarde 15 minutos e tente novamente.' }, 429, origin);
         }
-        const [provided, expected] = await Promise.all([
-          crypto.subtle.digest('SHA-256', new TextEncoder().encode(body.password)),
-          crypto.subtle.digest('SHA-256', new TextEncoder().encode(env.ADMIN_PASSWORD)),
-        ]);
-        const given = new Uint8Array(provided);
-        const actual = new Uint8Array(expected);
-        let difference = given.length ^ actual.length;
-        for (let index = 0; index < given.length; index += 1) difference |= given[index] ^ actual[index];
-        if (body.username !== env.ADMIN_USERNAME || difference !== 0) {
+        let passwordMatches = false;
+        if (credential) {
+          passwordMatches = await verifyPassword(body.password, credential);
+          if (!passwordMatches && !credential.recovery_email_verified && bootstrapPassword) {
+            passwordMatches = await passwordMatchesSecret(body.password, bootstrapPassword);
+          }
+        } else {
+          passwordMatches = await passwordMatchesSecret(body.password, bootstrapPassword);
+        }
+        if (body.username !== username || !passwordMatches) {
           await env.DB.prepare('INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)')
             .bind(ipHash, now)
             .run();
           return responseJson({ error: 'Usuário ou senha incorretos.' }, 401, origin);
         }
         await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash = ?').bind(ipHash).run();
-        return responseJson({ token: await createSession(body.username, env.SESSION_SECRET) }, 200, origin);
+        const needsSetup = !credential?.recovery_email_verified;
+        return responseJson({
+          token: await createSession(
+            body.username,
+            secret,
+            needsSetup ? 'setup' : undefined,
+            credential?.updated_at,
+          ),
+          needsSetup,
+        }, 200, origin);
       }
 
       if (url.pathname.startsWith('/api/admin/')) return await handleAdmin(request, env, url, origin);
@@ -717,7 +1254,7 @@ export default {
       if (request.method === 'GET') {
         if (url.pathname === '/') {
           if (!env.ASSETS) return responseJson({ error: 'O serviço de páginas está indisponível.' }, 503, origin);
-          return env.ASSETS.fetch(new Request(new URL('/linktree', url), request));
+          return env.ASSETS.fetch(new Request(new URL('/pages/stores.html', url), request));
         }
 
         const storeMatch = url.pathname.match(/^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/);
@@ -741,6 +1278,9 @@ export default {
       return responseJson({ error: 'Rota não encontrada.' }, 404, origin);
     } catch (error) {
       console.error('Cloudflare Worker request failed', error);
+      if (error instanceof RecoveryEmailError) {
+        return responseJson({ error: error.message }, 503, origin);
+      }
       return responseJson({ error: 'Não foi possível concluir a operação. Tente novamente.' }, 500, origin);
     }
   },

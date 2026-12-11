@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
+  <meta name="referrer" content="no-referrer" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#96B08A" />
   <title>Administração do cardápio · La Bolaria</title>
@@ -54,6 +55,50 @@
         </label>
         <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Entrar</button>
       </form>
+      <button id="show-password-recovery" type="button" class="mt-4 text-sm font-semibold text-bolaria-olive underline">Esqueci minha senha</button>
+    </section>
+
+    <section id="password-recovery-panel" class="hidden mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
+      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Recuperar senha</h1>
+      <p class="mt-2 text-sm text-bolaria-forest/70">Se houver um e-mail de recuperação confirmado, enviaremos um link para ele.</p>
+      <form id="password-recovery-form" class="mt-6">
+        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Enviar link de recuperação</button>
+      </form>
+      <button data-auth-view="login" type="button" class="mt-4 text-sm font-semibold text-bolaria-olive underline">Voltar ao login</button>
+    </section>
+
+    <section id="account-setup-panel" class="hidden mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
+      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Proteja sua conta</h1>
+      <p class="mt-2 text-sm text-bolaria-forest/70">No primeiro acesso, crie uma senha segura e confirme o e-mail usado para recuperar a conta.</p>
+      <form id="account-setup-form" class="mt-6 space-y-4">
+        <label class="block text-sm font-semibold">Nova senha (mínimo 12 caracteres)
+          <input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+        </label>
+        <label class="block text-sm font-semibold">Confirme a nova senha
+          <input name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+        </label>
+        <label class="block text-sm font-semibold">E-mail de recuperação
+          <input name="recoveryEmail" type="email" maxlength="254" autocomplete="email" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+        </label>
+        <label class="block text-sm font-semibold">Confirme o e-mail de recuperação
+          <input name="confirmRecoveryEmail" type="email" maxlength="254" autocomplete="email" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+        </label>
+        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Salvar e confirmar e-mail</button>
+      </form>
+    </section>
+
+    <section id="reset-password-panel" class="hidden mx-auto max-w-md rounded-3xl bg-white p-6 shadow-lg ring-1 ring-black/5 md:p-8">
+      <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Definir nova senha</h1>
+      <form id="reset-password-form" class="mt-6 space-y-4">
+        <label class="block text-sm font-semibold">Nova senha (mínimo 12 caracteres)
+          <input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+        </label>
+        <label class="block text-sm font-semibold">Confirme a nova senha
+          <input name="confirmPassword" type="password" minlength="12" maxlength="128" autocomplete="new-password" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-4 py-3 font-normal focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+        </label>
+        <button class="w-full rounded-full bg-bolaria-olive px-5 py-3 font-semibold text-white hover:bg-bolaria-oliveDark">Salvar nova senha</button>
+      </form>
+      <button data-auth-view="login" type="button" class="mt-4 text-sm font-semibold text-bolaria-olive underline">Voltar ao login</button>
     </section>
 
     <section id="admin-panel" class="hidden">
@@ -83,22 +128,22 @@
         </form>
 
         <h3 class="mt-6 font-semibold">Links por loja</h3>
-        <p class="mt-1 text-sm text-bolaria-forest/70">Adicione ou edite os botões. Números locais recebem o código 55 automaticamente; links precisam usar HTTPS.</p>
+        <p class="mt-1 text-sm text-bolaria-forest/70">Adicione ou edite os botões. Cada loja aceita até 20 botões personalizados. Números locais recebem o código 55 automaticamente; links precisam usar HTTPS.</p>
         <div id="unit-list" class="mt-4 grid gap-4 md:grid-cols-2"></div>
       </section>
 
       <section class="mt-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6">
         <h2 class="font-serif text-2xl font-semibold">Backup do banco de dados</h2>
-        <p class="mt-1 text-sm text-bolaria-forest/70">O arquivo inclui lojas, links, categorias e produtos. As imagens dos produtos não são copiadas. Importar um backup substitui esses dados atuais.</p>
+        <p class="mt-1 text-sm text-bolaria-forest/70">O ZIP inclui os dados e as fotos dos produtos, até 150 MB. Importá-lo substitui os dados atuais e restaura as fotos. JSON antigo (até 20 MB) não contém as imagens.</p>
         <div class="mt-4 grid gap-4 md:grid-cols-2">
           <div class="rounded-2xl bg-bolaria-cream p-4">
             <p class="font-semibold">Exportar</p>
-            <p class="mt-1 text-sm text-bolaria-forest/70">Baixe os dados do banco em um arquivo JSON.</p>
+            <p class="mt-1 text-sm text-bolaria-forest/70">Baixe um ZIP com o JSON e as fotos, até 150 MB.</p>
             <button id="export-backup" type="button" class="mt-3 rounded-full bg-bolaria-olive px-5 py-3 text-sm font-semibold text-white hover:bg-bolaria-oliveDark">Exportar banco</button>
           </div>
           <form id="import-backup-form" class="rounded-2xl bg-bolaria-cream p-4">
-            <label class="block text-sm font-semibold">Importar arquivo JSON
-              <input name="backup" type="file" accept="application/json,.json" required class="mt-2 block w-full text-sm font-normal file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-4 file:py-2 file:font-semibold file:text-bolaria-forest" />
+            <label class="block text-sm font-semibold">Importar arquivo ZIP ou JSON antigo
+              <input name="backup" type="file" accept="application/zip,application/json,.zip,.json" required class="mt-2 block w-full text-sm font-normal file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-4 file:py-2 file:font-semibold file:text-bolaria-forest" />
             </label>
             <button type="submit" class="mt-3 rounded-full bg-bolaria-gold px-5 py-3 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Importar e substituir dados</button>
           </form>
@@ -140,7 +185,7 @@
                   <input name="tags" placeholder="Clássico, Mais pedido" class="mt-1 w-full rounded-xl border border-bolaria-sage/40 px-3 py-2.5 font-normal" />
                 </label>
               </div>
-              <label class="block text-sm font-semibold">Foto (JPG, PNG ou WebP; até 5 MB)
+              <label class="block text-sm font-semibold">Foto (JPG, PNG ou WebP; até 5 MB antes da conversão automática)
                 <input name="image" type="file" accept="image/jpeg,image/png,image/webp" class="mt-1 block w-full text-sm font-normal file:mr-3 file:rounded-full file:border-0 file:bg-bolaria-sageLight file:px-4 file:py-2 file:font-semibold file:text-bolaria-forest" />
               </label>
               <div id="image-preview" class="hidden">
@@ -184,7 +229,7 @@
     </section>
   </main>
 
-  <script src="../script/config.js"></script>
-  <script src="../script/admin.js?v=4"></script>
+  <script src="../script/config.js?v=2"></script>
+  <script src="../script/admin.js?v=7"></script>
 </body>
 </html>

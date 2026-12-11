@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import worker from '../cloudflare/worker.mjs';
 
 class MockDatabase {
@@ -15,6 +16,8 @@ class MockDatabase {
     this.batchQueries = [];
     this.batchStatements = [];
     this.lastBindings = [];
+    this.adminCredential = null;
+    this.recoveryTokens = new Map();
   }
 
   prepare(query) {
@@ -34,6 +37,9 @@ class MockDatabase {
         if (query.includes('FROM categories')) return { results: database.categories };
         if (query.includes('FROM products')) return { results: database.products };
         if (query.includes('FROM admin_settings')) return { results: database.settings };
+        if (query.includes('FROM admin_recovery_tokens')) {
+          return { results: [...database.recoveryTokens.values()] };
+        }
         return { results: [] };
       },
       async first() {
@@ -58,12 +64,40 @@ class MockDatabase {
           return { id: unit.id, slug: unit.slug };
         }
         if (query.includes('login_attempts')) return { count: database.recentLoginAttempts };
+        if (query.includes('FROM admin_credentials')) return database.adminCredential;
+        if (query.includes('FROM admin_recovery_tokens')) return database.recoveryTokens.get(values[0]) || null;
         if (query.includes('admin_settings')) return database.defaultSeeded ? { value: '1' } : null;
         if (query.includes('AS products')) return database.catalogCounts;
         return null;
       },
       async run() {
         database.lastBindings = values;
+        if (query.includes('INSERT INTO admin_credentials')) {
+          database.adminCredential = {
+            password_salt: values[0],
+            password_hash: values[1],
+            recovery_email: values[2],
+            recovery_email_verified: 0,
+            updated_at: values[3],
+          };
+        } else if (query.includes('INSERT INTO admin_recovery_tokens')) {
+          database.recoveryTokens.set(values[0], {
+            token_hash: values[0],
+            purpose: values[1],
+            expires_at: values[2],
+            created_at: values[3],
+          });
+        } else if (query.includes('DELETE FROM admin_recovery_tokens')) {
+          if (query.includes('WHERE purpose = ?')) {
+            for (const [hash, token] of database.recoveryTokens) {
+              if (token.purpose === values[0]) database.recoveryTokens.delete(hash);
+            }
+          } else if (query.includes('WHERE token_hash = ?')) {
+            database.recoveryTokens.delete(values[0]);
+          } else {
+            database.recoveryTokens.clear();
+          }
+        }
         return { meta: { changes: 1 } };
       },
     };
@@ -74,7 +108,43 @@ class MockDatabase {
     this.batchStatements = statements;
     this.batchQueries = statements.map((statement) => statement.query);
     this.defaultSeeded = true;
-    return statements.map(() => ({ meta: { changes: 1 } }));
+    return statements.map((statement) => {
+      const { query } = statement;
+      const values = statement.boundValues;
+      if (query.includes('UPDATE admin_credentials SET recovery_email_verified')) {
+        const [updatedAt, tokenHash, now] = values;
+        const token = this.recoveryTokens.get(tokenHash);
+        if (this.adminCredential && token?.purpose === 'verify_email' && token.expires_at >= now) {
+          this.adminCredential.recovery_email_verified = 1;
+          this.adminCredential.updated_at = updatedAt;
+          return { meta: { changes: 1 } };
+        }
+        return { meta: { changes: 0 } };
+      }
+      if (query.includes('UPDATE admin_credentials SET password_salt')) {
+        const [salt, hash, updatedAt, tokenHash, now] = values;
+        const token = this.recoveryTokens.get(tokenHash);
+        if (this.adminCredential?.recovery_email_verified
+          && token?.purpose === 'password_reset' && token.expires_at >= now) {
+          Object.assign(this.adminCredential, {
+            password_salt: salt,
+            password_hash: hash,
+            updated_at: updatedAt,
+          });
+          return { meta: { changes: 1 } };
+        }
+        return { meta: { changes: 0 } };
+      }
+      if (query.includes('DELETE FROM admin_recovery_tokens')) {
+        if (query.includes('WHERE token_hash = ?')) this.recoveryTokens.delete(values[0]);
+        else if (query.includes("WHERE purpose = 'password_reset'")) {
+          for (const [hash, token] of this.recoveryTokens) {
+            if (token.purpose === 'password_reset') this.recoveryTokens.delete(hash);
+          }
+        }
+      }
+      return { meta: { changes: 1 } };
+    });
   }
 }
 
@@ -91,15 +161,83 @@ function createEnv(overrides = {}) {
   };
 }
 
+function createImageBucket() {
+  const objects = new Map();
+  return {
+    objects,
+    async head(key) {
+      const object = objects.get(key);
+      return object ? { size: object.bytes.byteLength } : null;
+    },
+    async get(key) {
+      const object = objects.get(key);
+      return object ? {
+        httpMetadata: { contentType: object.contentType },
+        body: new Blob([object.bytes]).stream(),
+      } : null;
+    },
+    async list({ prefix }) {
+      return {
+        objects: [...objects.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, object]) => ({ key, uploaded: object.uploaded || new Date() })),
+        truncated: false,
+      };
+    },
+    async put(key, value, options = {}) {
+      const bytes = new Uint8Array(await new Response(value).arrayBuffer());
+      objects.set(key, {
+        bytes,
+        contentType: options.httpMetadata?.contentType || 'application/octet-stream',
+        uploaded: new Date(),
+      });
+    },
+    async delete(key) {
+      objects.delete(key);
+    },
+  };
+}
+
 const origin = 'https://camutze.github.io';
 
 async function login(env) {
+  if (!env.DB.adminCredential) env.DB.adminCredential = await verifiedAdminCredentialFixture();
   const response = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'correct horse battery staple' }),
   }), env);
   return (await response.json()).token;
+}
+
+let adminCredentialFixture;
+async function verifiedAdminCredentialFixture() {
+  if (!adminCredentialFixture) {
+    adminCredentialFixture = (async () => {
+      const salt = new Uint8Array(16).fill(1);
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode('correct horse battery staple'),
+        'PBKDF2',
+        false,
+        ['deriveBits'],
+      );
+      const hash = new Uint8Array(await crypto.subtle.deriveBits({
+        name: 'PBKDF2',
+        hash: 'SHA-256',
+        salt,
+        iterations: 100_000,
+      }, key, 256));
+      return {
+        password_salt: Buffer.from(salt).toString('base64url'),
+        password_hash: Buffer.from(hash).toString('base64url'),
+        recovery_email: 'admin@example.test',
+        recovery_email_verified: 1,
+        updated_at: Date.now(),
+      };
+    })();
+  }
+  return adminCredentialFixture;
 }
 
 test('public menu responds with categories and products from D1', async () => {
@@ -128,7 +266,7 @@ test('root serves the generic template and only created slugs resolve as stores'
   });
   const root = await worker.fetch(new Request('https://api.example.workers.dev/'), env);
   assert.equal(root.status, 200);
-  assert.deepEqual(assetPaths, ['/linktree']);
+  assert.deepEqual(assetPaths, ['/pages/stores.html']);
 
   env.DB.units.push({
     id: 'store-1',
@@ -145,7 +283,7 @@ test('root serves the generic template and only created slugs resolve as stores'
   const page = await worker.fetch(new Request('https://api.example.workers.dev/minha-loja'), env);
   assert.equal(page.status, 200);
   assert.equal(await page.text(), 'shared Linktree template');
-  assert.deepEqual(assetPaths, ['/linktree', '/linktree']);
+  assert.deepEqual(assetPaths, ['/pages/stores.html', '/linktree']);
 
   const noPresetStore = await worker.fetch(new Request('https://api.example.workers.dev/hauer'), env);
   assert.equal(noPresetStore.status, 404);
@@ -205,7 +343,95 @@ test('valid login creates a token accepted by protected admin routes', async () 
   }), env);
 
   assert.equal(session.status, 200);
-  assert.deepEqual(await session.json(), { username: 'admin' });
+  assert.deepEqual(await session.json(), { username: 'admin', needsSetup: false });
+});
+
+test('first login forces password setup, email verification, and secure password recovery', async () => {
+  const env = createEnv({
+    RESEND_API_KEY: 'test-resend-key',
+    RESEND_FROM_EMAIL: 'La Bolaria <noreply@example.test>',
+  });
+  const sentEmails = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    sentEmails.push(JSON.parse(options.body));
+    return new Response(JSON.stringify({ id: `email-${sentEmails.length}` }), { status: 200 });
+  };
+  const post = (path, body, token) => worker.fetch(new Request(`https://api.example.workers.dev${path}`, {
+    method: 'POST',
+    headers: {
+      Origin: origin,
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  }), env);
+
+  try {
+    const firstLogin = await post('/api/auth/login', {
+      username: 'admin',
+      password: 'correct horse battery staple',
+    });
+    const firstLoginResult = await firstLogin.json();
+    assert.equal(firstLoginResult.needsSetup, true);
+
+    const setup = await post('/api/admin/account/setup', {
+      password: 'a-new-secure-password',
+      confirmPassword: 'a-new-secure-password',
+      recoveryEmail: 'owner@example.test',
+      confirmRecoveryEmail: 'owner@example.test',
+    }, firstLoginResult.token);
+    assert.equal(setup.status, 200);
+    assert.equal(sentEmails[0].to[0], 'owner@example.test');
+    assert.match(sentEmails[0].html, /válido por 30 minutos/);
+
+    const verificationUrl = new URL(sentEmails[0].html.match(/href="([^"]+)"/)[1]);
+    const verified = await post('/api/auth/verify-recovery-email', {
+      token: verificationUrl.searchParams.get('verifyRecovery'),
+    });
+    assert.equal(verified.status, 200);
+    assert.equal(env.DB.adminCredential.recovery_email_verified, 1);
+
+    const regularLogin = await post('/api/auth/login', {
+      username: 'admin',
+      password: 'a-new-secure-password',
+    });
+    const regularLoginResult = await regularLogin.json();
+    assert.equal(regularLoginResult.needsSetup, false);
+
+    const resetRequested = await post('/api/auth/request-password-reset', {});
+    assert.equal(resetRequested.status, 200);
+    assert.equal(sentEmails[1].to[0], 'owner@example.test');
+    const resetUrl = new URL(sentEmails[1].html.match(/href="([^"]+)"/)[1]);
+    const resetToken = resetUrl.searchParams.get('resetPassword');
+
+    const reset = await post('/api/auth/reset-password', {
+      token: resetToken,
+      password: 'another-secure-password',
+      confirmPassword: 'another-secure-password',
+    });
+    assert.equal(reset.status, 200);
+    const replay = await post('/api/auth/reset-password', {
+      token: resetToken,
+      password: 'third-secure-password',
+      confirmPassword: 'third-secure-password',
+    });
+    assert.equal(replay.status, 400);
+
+    const staleSession = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/session', {
+      headers: { Origin: origin, Authorization: `Bearer ${regularLoginResult.token}` },
+    }), env);
+    assert.equal(staleSession.status, 401);
+
+    const finalLogin = await post('/api/auth/login', {
+      username: 'admin',
+      password: 'another-secure-password',
+    });
+    assert.equal((await finalLogin.json()).needsSetup, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('invalid login is rejected', async () => {
@@ -216,6 +442,28 @@ test('invalid login is rejected', async () => {
   }), createEnv());
 
   assert.equal(response.status, 401);
+});
+
+test('admin/admin is only accepted on localhost and production requires a strong bootstrap secret', async () => {
+  const env = createEnv({
+    ADMIN_USERNAME: '',
+    ADMIN_PASSWORD: '',
+    ALLOWED_ORIGINS: `${origin},http://127.0.0.1:8787`,
+  });
+  const local = await worker.fetch(new Request('http://127.0.0.1:8787/api/auth/login', {
+    method: 'POST',
+    headers: { Origin: 'http://127.0.0.1:8787', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'admin' }),
+  }), env);
+  assert.equal(local.status, 200);
+  assert.equal((await local.json()).needsSetup, true);
+
+  const production = await worker.fetch(new Request('https://api.example.workers.dev/api/auth/login', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'admin' }),
+  }), env);
+  assert.equal(production.status, 503);
 });
 
 test('login is throttled after repeated failed attempts', async () => {
@@ -266,9 +514,31 @@ test('admin can create stores with unique public slugs', async () => {
 });
 
 test('admin can export and replace validated database backups', async () => {
-  const env = createEnv();
-  env.DB.units.push({ id: 'existing', name: 'Existing', slug: 'existing', whatsapp: '', position: 0 });
-  env.DB.categories.push({ id: 'old-category', name: 'Old', position: 0 });
+  const images = createImageBucket();
+  const imageKey = 'products/00000000-0000-4000-8000-000000000002.webp';
+  const imageBytes = strToU8('existing-product-photo');
+  images.objects.set(imageKey, { bytes: imageBytes, contentType: 'image/webp' });
+  const env = createEnv({ IMAGES: images });
+  env.DB.units.push({
+    id: 'existing', name: 'Existing', slug: 'existing', whatsapp: '', position: 0,
+    location_url: '', instagram_url: '', delivery99_url: '', ifood_url: '', yooga_url: '', facebook_url: '', custom_links: '[]',
+  });
+  env.DB.categories.push({
+    id: 'old-category', name: 'Old', icon: 'cake', shape: null, color: '#688048', description: '', position: 0,
+  });
+  env.DB.products.push({
+    id: 'existing-product',
+    category_id: 'old-category',
+    name: 'Old product',
+    description: '',
+    tags: '[]',
+    price_cents: 5000,
+    image_key: imageKey,
+    ifood_url: '',
+    available: 1,
+    position: 0,
+    art: '{}',
+  });
   const token = await login(env);
   const headers = { Origin: origin, Authorization: `Bearer ${token}` };
 
@@ -276,10 +546,13 @@ test('admin can export and replace validated database backups', async () => {
     headers,
   }), env);
   assert.equal(exported.status, 200);
-  assert.match(exported.headers.get('Content-Disposition'), /attachment; filename="la-bolaria-backup-/);
-  const exportedBackup = await exported.json();
+  assert.equal(exported.headers.get('Content-Type'), 'application/zip');
+  assert.match(exported.headers.get('Content-Disposition'), /attachment; filename="la-bolaria-backup-.*\.zip"/);
+  const exportedFiles = unzipSync(new Uint8Array(await exported.arrayBuffer()));
+  const exportedBackup = JSON.parse(strFromU8(exportedFiles['backup.json']));
   assert.equal(exportedBackup.format, 'la-bolaria-d1-backup');
   assert.equal(exportedBackup.tables.units[0].slug, 'existing');
+  assert.deepEqual([...exportedFiles[`images/${imageKey}`]], [...imageBytes]);
 
   const backup = {
     format: 'la-bolaria-d1-backup',
@@ -297,6 +570,7 @@ test('admin can export and replace validated database backups', async () => {
         ifood_url: '',
         yooga_url: '',
         facebook_url: '',
+        custom_links: '[]',
       }],
       categories: [{
         id: 'bolos',
@@ -338,7 +612,7 @@ test('admin can export and replace validated database backups', async () => {
 
   const imported = await importBackup(backup);
   assert.equal(imported.status, 200);
-  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1 });
+  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, images: 0 });
   assert.deepEqual(env.DB.batchQueries.slice(0, 5), [
     'DELETE FROM products',
     'DELETE FROM categories',
@@ -349,6 +623,144 @@ test('admin can export and replace validated database backups', async () => {
   assert.equal(env.DB.batchLength, 9);
   assert.equal(JSON.parse(env.DB.batchStatements[5].boundValues[0])[0].slug, 'nova-loja');
   assert.equal(JSON.parse(env.DB.batchStatements[7].boundValues[0])[0].name, 'Bolo de Cenoura');
+});
+
+test('ZIP backup restores every included image and rejects missing photos before replacing data', async () => {
+  const imageKey = 'products/00000000-0000-4000-8000-000000000001.webp';
+  const imageBytes = strToU8('webp-image-data');
+  const backup = {
+    format: 'la-bolaria-d1-backup',
+    version: 1,
+    tables: {
+      units: [{
+        id: 'store-1',
+        name: 'Loja',
+        slug: 'loja',
+        whatsapp: '',
+        position: 0,
+        location_url: '',
+        instagram_url: '',
+        delivery99_url: '',
+        ifood_url: '',
+        yooga_url: '',
+        facebook_url: '',
+        custom_links: '[]',
+      }],
+      categories: [{
+        id: 'bolos', name: 'Bolos', icon: 'cake', shape: 'bolo', color: '#688048', description: '', position: 0,
+      }],
+      products: [{
+        id: 'product-1',
+        category_id: 'bolos',
+        name: 'Bolo',
+        description: '',
+        tags: '[]',
+        price_cents: 5000,
+        image_key: imageKey,
+        ifood_url: '',
+        available: 1,
+        position: 0,
+        art: '{}',
+      }],
+      admin_settings: [],
+    },
+  };
+  const images = createImageBucket();
+  const env = createEnv({ IMAGES: images });
+  const token = await login(env);
+  const importZip = (files) => worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/import', {
+    method: 'POST',
+    headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/zip' },
+    body: zipSync(files),
+  }), env);
+
+  const missingImage = await importZip({ 'backup.json': strToU8(JSON.stringify(backup)) });
+  assert.equal(missingImage.status, 400);
+  assert.equal(env.DB.batchLength, 0);
+
+  const imported = await importZip({
+    'backup.json': strToU8(JSON.stringify(backup)),
+    [`images/${imageKey}`]: imageBytes,
+  });
+  assert.equal(imported.status, 200);
+  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, images: 1 });
+  const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
+  const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
+  assert.notEqual(restoredProduct.image_key, imageKey);
+  assert.equal(images.objects.size, 1);
+  assert.deepEqual([...images.objects.get(restoredProduct.image_key).bytes], [...imageBytes]);
+});
+
+test('admin imports ZIP backups in chunks and keeps restored images after replacing data', async () => {
+  const imageKey = 'products/00000000-0000-4000-8000-000000000003.webp';
+  const imageBytes = strToU8('chunked-webp-image');
+  const backup = {
+    format: 'la-bolaria-d1-backup',
+    version: 1,
+    tables: {
+      units: [{
+        id: 'store-1', name: 'Loja', slug: 'loja', whatsapp: '', position: 0,
+        location_url: '', instagram_url: '', delivery99_url: '', ifood_url: '',
+        yooga_url: '', facebook_url: '', custom_links: '[]',
+      }],
+      categories: [{
+        id: 'bolos', name: 'Bolos', icon: 'cake', shape: 'bolo', color: '#688048', description: '', position: 0,
+      }],
+      products: [{
+        id: 'product-1', category_id: 'bolos', name: 'Bolo', description: '', tags: '[]',
+        price_cents: 5000, image_key: imageKey, ifood_url: '', available: 1, position: 0, art: '{}',
+      }],
+      admin_settings: [],
+    },
+  };
+  const images = createImageBucket();
+  const env = createEnv({ IMAGES: images });
+  const token = await login(env);
+  const headers = { Origin: origin, Authorization: `Bearer ${token}` };
+  const archive = zipSync({
+    'backup.json': strToU8(JSON.stringify(backup)),
+    [`images/${imageKey}`]: imageBytes,
+  });
+  const start = () => worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/import/start', {
+    method: 'POST',
+    headers,
+  }), env);
+
+  const upload = await (await start()).json();
+  assert.equal(upload.chunkBytes, 25 * 1024 * 1024);
+  const chunk = await worker.fetch(new Request(
+    `https://api.example.workers.dev/api/admin/backup/import/chunk/${upload.uploadId}/0`,
+    { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: archive },
+  ), env);
+  assert.equal(chunk.status, 201);
+
+  const completed = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/import/complete', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uploadId: upload.uploadId, size: archive.byteLength, chunks: 1 }),
+  }), env);
+  assert.equal(completed.status, 200);
+  assert.deepEqual((await completed.json()).imported, { units: 1, categories: 1, products: 1, images: 1 });
+  const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
+  const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
+  assert.notEqual(restoredProduct.image_key, imageKey);
+  assert.deepEqual([...images.objects.get(restoredProduct.image_key).bytes], [...imageBytes]);
+  assert.deepEqual([...images.objects.keys()], [restoredProduct.image_key]);
+
+  images.objects.set('backup-uploads/expired/0.part', {
+    bytes: strToU8('expired'),
+    uploaded: new Date(Date.now() - 25 * 60 * 60 * 1000),
+  });
+  const incompleteUpload = await (await start()).json();
+  assert.equal(images.objects.has('backup-uploads/expired/0.part'), false);
+  const incomplete = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/import/complete', {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uploadId: incompleteUpload.uploadId, size: archive.byteLength, chunks: 1 }),
+  }), env);
+  assert.equal(incomplete.status, 400);
+  assert.equal(env.DB.batchLength, 9);
+  assert.deepEqual([...images.objects.keys()], [restoredProduct.image_key]);
 });
 
 test('empty catalogs can be initialized with products and categories', async () => {
@@ -442,6 +854,11 @@ test('unit settings update WhatsApp and links while validating HTTPS URLs', asyn
   assert.equal(nonNumeric.status, 400);
   const invalidUrl = await update({ whatsapp: '', locationUrl: 'http://maps.example' });
   assert.equal(invalidUrl.status, 400);
+  const invalidCustomLink = await update({
+    whatsapp: '',
+    customLinks: [{ title: 'Cardápio', url: 'http://menu.example', icon: 'book-open' }],
+  });
+  assert.equal(invalidCustomLink.status, 400);
   const valid = await update({
     whatsapp: '(41) 99999-1234',
     locationUrl: 'https://maps.example/agua-verde',
@@ -450,6 +867,7 @@ test('unit settings update WhatsApp and links while validating HTTPS URLs', asyn
     ifoodUrl: 'https://ifood.com.br/agua-verde',
     yoogaUrl: 'https://saibamais.yooga.com.br/',
     facebookUrl: 'https://facebook.com/agua.verde',
+    customLinks: [{ title: 'Reservar', url: 'https://example.com/reservar', icon: 'calendar-days' }],
   });
   assert.equal(valid.status, 200);
   assert.deepEqual(env.DB.lastBindings, [
@@ -460,7 +878,15 @@ test('unit settings update WhatsApp and links while validating HTTPS URLs', asyn
     'https://ifood.com.br/agua-verde',
     'https://saibamais.yooga.com.br/',
     'https://facebook.com/agua.verde',
+    JSON.stringify([{ title: 'Reservar', url: 'https://example.com/reservar', icon: 'calendar-days' }]),
     'store-1',
+  ]);
+  env.DB.units[0].custom_links = env.DB.lastBindings.at(-2);
+  const menu = await worker.fetch(new Request('https://api.example.workers.dev/api/menu', {
+    headers: { Origin: origin },
+  }), env);
+  assert.deepEqual((await menu.json()).units[0].customLinks, [
+    { title: 'Reservar', url: 'https://example.com/reservar', icon: 'calendar-days' },
   ]);
 });
 
@@ -497,13 +923,20 @@ test('authenticated image uploads are stored in R2 and return a public URL', asy
     },
   });
   const token = await login(env);
-  const form = new FormData();
-  form.set('image', new File(['image-bytes'], 'bolo.webp', { type: 'image/webp' }));
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/upload', {
-    method: 'POST',
-    headers: { Origin: origin, Authorization: `Bearer ${token}` },
-    body: form,
-  }), env, { waitUntil() {} });
+  const uploadImage = (image) => {
+    const form = new FormData();
+    form.set('image', image);
+    return worker.fetch(new Request('https://api.example.workers.dev/api/admin/upload', {
+      method: 'POST',
+      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+      body: form,
+    }), env, { waitUntil() {} });
+  };
+  const originalImage = await uploadImage(new File(['jpeg-bytes'], 'bolo.jpg', { type: 'image/jpeg' }));
+  assert.equal(originalImage.status, 400);
+  assert.deepEqual(storedKeys, []);
+
+  const response = await uploadImage(new File(['image-bytes'], 'bolo.webp', { type: 'image/webp' }));
   const result = await response.json();
 
   assert.equal(response.status, 201);

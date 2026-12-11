@@ -1,1 +1,1 @@
-window.LABOLARIA_API_URL = 'https://cleia.camutze.com';
+window.LABOLARIA_API_URL = window.location.origin;

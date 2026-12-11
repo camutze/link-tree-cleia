@@ -55,6 +55,13 @@ function linksForUnit(unit) {
       icon: 'facebook',
       cor: '#1877F2',
     },
+    ...(Array.isArray(unit.customLinks) ? unit.customLinks.map((link) => ({
+      title: link.title,
+      subtitle: '',
+      url: link.url,
+      icon: link.icon,
+      cor: '#688048',
+    })) : []),
   ];
 }
 

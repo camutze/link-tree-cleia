@@ -11,6 +11,7 @@ const adminState = {
 
 const admin$ = (selector) => document.querySelector(selector);
 const adminFormValue = (form, name) => form.elements.namedItem(name).value;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const UNIT_LINK_FIELDS = [
   { name: 'whatsapp', label: 'WhatsApp', type: 'tel', icon: 'whatsapp', placeholder: '(41) 98452-5572' },
   { name: 'locationUrl', label: 'Localização', type: 'url', icon: 'google-maps', placeholder: 'Link do Google Maps' },
@@ -20,6 +21,7 @@ const UNIT_LINK_FIELDS = [
   { name: 'instagramUrl', label: 'Instagram', type: 'url', icon: 'instagram', placeholder: 'Link do Instagram' },
   { name: 'facebookUrl', label: 'Facebook', type: 'url', icon: 'facebook', placeholder: 'Link do Facebook' },
 ];
+const CUSTOM_LINK_ICONS = ['link', 'external-link', 'globe', 'map-pin', 'phone', 'mail', 'clock', 'calendar-days', 'shopping-bag', 'utensils', 'instagram', 'facebook'];
 const UNIT_LINK_ICONS = {
   whatsapp: '<svg viewBox="0 0 24 24" class="h-6 w-6" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#25D366"/><path d="M7.2 5.4 9 5.2c.4 0 .7.2.8.6l.5 1.8c.1.3 0 .6-.2.9L9 9.6a9 9 0 0 0 5.4 5.4l1.1-1.1c.2-.2.6-.3.9-.2l1.8.5c.4.1.6.4.6.8l-.2 1.8c0 .5-.4.8-.9.8A12 12 0 0 1 6.4 6.3c0-.5.3-.9.8-.9Z" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>',
   'google-maps': '<svg viewBox="0 0 24 24" class="h-6 w-6" aria-hidden="true"><defs><linearGradient id="admin-maps-gradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34A853"/><stop offset=".34" stop-color="#FBBC04"/><stop offset=".67" stop-color="#EA4335"/><stop offset="1" stop-color="#4285F4"/></linearGradient></defs><path fill="url(#admin-maps-gradient)" d="M12 1.5a8.5 8.5 0 0 0-8.5 8.5c0 5.8 8.5 12.5 8.5 12.5S20.5 15.8 20.5 10A8.5 8.5 0 0 0 12 1.5Z"/><circle cx="12" cy="10" r="3.1" fill="#fff"/></svg>',
@@ -39,7 +41,7 @@ function showFeedback(message, isError = false) {
 function escapeAdminHtml(value) {
   const element = document.createElement('span');
   element.textContent = value ?? '';
-  return element.innerHTML;
+  return element.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function adminUrl(path) {
@@ -50,7 +52,9 @@ function adminUrl(path) {
 async function adminRequest(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (adminState.token) headers.set('Authorization', `Bearer ${adminState.token}`);
-  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', options.body instanceof Blob ? options.body.type || 'application/octet-stream' : 'application/json');
+  }
   const response = await fetch(adminUrl(path), { ...options, headers });
   let data;
   try {
@@ -68,9 +72,20 @@ async function adminRequest(path, options = {}) {
 }
 
 function setAuthenticated(authenticated) {
-  admin$('#login-panel').classList.toggle('hidden', authenticated);
-  admin$('#admin-panel').classList.toggle('hidden', !authenticated);
+  setAuthPanel(authenticated ? 'admin-panel' : 'login-panel');
   admin$('#logout').classList.toggle('hidden', !authenticated);
+}
+
+function setAuthPanel(panelId) {
+  for (const id of ['login-panel', 'password-recovery-panel', 'account-setup-panel', 'reset-password-panel', 'admin-panel']) {
+    admin$(`#${id}`).classList.toggle('hidden', id !== panelId);
+  }
+}
+
+function showAccountSetup() {
+  sessionStorage.removeItem('labolaria-admin-token');
+  setAuthPanel('account-setup-panel');
+  admin$('#logout').classList.add('hidden');
 }
 
 function categoryName(id) {
@@ -121,6 +136,25 @@ function renderCategoryList() {
   admin$('#category-form').querySelector('button[type="submit"]').classList.toggle('opacity-50', adminState.categories.length >= 30);
 }
 
+function renderCustomLinkRow(link = {}) {
+  const selectedIcon = typeof link.icon === 'string' && /^[a-z0-9-]{1,40}$/i.test(link.icon) ? link.icon : 'link';
+  const availableIcons = [...new Set([...CUSTOM_LINK_ICONS, selectedIcon])];
+  return `
+    <div data-custom-link class="grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-[1fr_1.4fr_auto]">
+      <input data-custom-link-title maxlength="60" required value="${escapeAdminHtml(link.title || '')}" placeholder="Nome do botão" aria-label="Nome do botão personalizado" class="min-w-0 rounded-lg border border-bolaria-sage/30 px-2.5 py-2 text-sm" />
+      <input data-custom-link-url type="url" maxlength="500" required value="${escapeAdminHtml(link.url || '')}" placeholder="https://..." aria-label="Link HTTPS do botão personalizado" class="min-w-0 rounded-lg border border-bolaria-sage/30 px-2.5 py-2 text-sm" />
+      <div class="flex items-center gap-1">
+        <select data-custom-link-icon aria-label="Ícone do botão personalizado" class="min-w-0 flex-1 rounded-lg border border-bolaria-sage/30 px-2 py-2 text-sm">
+          ${availableIcons.map((icon) => `<option value="${icon}" ${icon === selectedIcon ? 'selected' : ''}>${icon}</option>`).join('')}
+        </select>
+        <button type="button" data-move-custom-link="up" aria-label="Mover botão para cima" class="rounded-lg px-2 py-2 text-sm font-bold hover:bg-bolaria-sageLight">↑</button>
+        <button type="button" data-move-custom-link="down" aria-label="Mover botão para baixo" class="rounded-lg px-2 py-2 text-sm font-bold hover:bg-bolaria-sageLight">↓</button>
+        <button type="button" data-remove-custom-link aria-label="Remover botão personalizado" class="rounded-lg px-2 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">×</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderUnitList() {
   admin$('#unit-list').innerHTML = adminState.units.map((unit) => `
     <form data-unit-form="${escapeAdminHtml(unit.id)}" class="rounded-2xl bg-bolaria-cream p-4">
@@ -141,6 +175,16 @@ function renderUnitList() {
             <button type="button" data-edit-link="${field.name}" aria-label="${unit[field.name] ? 'Editar' : 'Adicionar'} botão ${field.label} da unidade ${escapeAdminHtml(unit.nome)}" class="shrink-0 rounded-full px-3 py-2 text-xs font-bold text-bolaria-olive hover:bg-bolaria-sageLight">${unit[field.name] ? 'Editar botão' : 'Adicionar botão'}</button>
           </div>
         `).join('')}
+        <section class="rounded-xl border border-bolaria-sage/25 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <h4 class="text-sm font-semibold">Botões personalizados</h4>
+            <button type="button" data-add-custom-link class="rounded-full px-3 py-2 text-xs font-bold text-bolaria-olive hover:bg-bolaria-sageLight">Adicionar botão</button>
+          </div>
+          <p class="mt-1 text-xs text-bolaria-forest/65">Até 20 botões por loja. O link precisa começar com https://.</p>
+          <div data-custom-links-list class="mt-3 space-y-2">
+            ${(Array.isArray(unit.customLinks) ? unit.customLinks : []).map((link) => renderCustomLinkRow(link)).join('')}
+          </div>
+        </section>
         <button type="submit" class="w-full rounded-full bg-bolaria-gold px-4 py-3 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Salvar alterações</button>
       </div>
     </form>
@@ -195,6 +239,36 @@ function editProduct(product) {
   form.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+async function convertImageToWebP(file) {
+  if (file.size > MAX_IMAGE_BYTES) throw new Error('A foto original deve ter até 5 MB.');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Envie uma imagem JPG, PNG ou WebP.');
+  }
+  if (file.type === 'image/webp') return file;
+
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('Não foi possível abrir esta imagem para conversão.');
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Este navegador não permite converter imagens.');
+    context.drawImage(bitmap, 0, 0);
+    const webp = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+    if (!webp || webp.type !== 'image/webp') throw new Error('Este navegador não conseguiu converter a imagem para WebP.');
+    if (webp.size > MAX_IMAGE_BYTES) throw new Error('A imagem convertida excede o limite de 5 MB.');
+    const name = file.name.replace(/\.[^.]+$/, '') || 'produto';
+    return new File([webp], `${name}.webp`, { type: 'image/webp', lastModified: Date.now() });
+  } finally {
+    bitmap.close();
+  }
+}
+
 async function saveProduct(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -204,10 +278,11 @@ async function saveProduct(event) {
     throw new Error('Informe o preço do produto entre R$ 0,00 e R$ 100.000,00.');
   }
 
-  const imageFile = form.elements.namedItem('image').files[0];
-  if (imageFile) {
+  const selectedImage = form.elements.namedItem('image').files[0];
+  if (selectedImage) {
+    const imageFile = await convertImageToWebP(selectedImage);
     const upload = new FormData();
-    upload.set('image', imageFile);
+    upload.set('image', imageFile, imageFile.name);
     const result = await adminRequest('/api/admin/upload', { method: 'POST', body: upload });
     adminState.imageKey = result.imageKey;
     adminState.imageUrl = result.imageUrl;
@@ -259,6 +334,15 @@ async function saveUnit(event) {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) throw new Error('Formulário da loja inválido.');
   const unitId = form.dataset.unitForm;
+  const customLinks = [...form.querySelectorAll('[data-custom-link]')].map((row) => ({
+    title: row.querySelector('[data-custom-link-title]').value.trim(),
+    url: row.querySelector('[data-custom-link-url]').value.trim(),
+    icon: row.querySelector('[data-custom-link-icon]').value,
+  }));
+  if (customLinks.some((link) => !link.title || !link.url)) {
+    throw new Error('Preencha o nome e o link de cada botão personalizado ou remova a linha vazia.');
+  }
+  if (customLinks.length > 20) throw new Error('Cada loja pode ter até 20 botões personalizados.');
   await adminRequest(`/api/admin/units/${encodeURIComponent(unitId)}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -269,6 +353,7 @@ async function saveUnit(event) {
       ifoodUrl: adminFormValue(form, 'ifoodUrl').trim(),
       yoogaUrl: adminFormValue(form, 'yoogaUrl').trim(),
       facebookUrl: adminFormValue(form, 'facebookUrl').trim(),
+      customLinks,
     }),
   });
   await refreshMenu();
@@ -330,31 +415,80 @@ async function exportBackup() {
   const file = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = file;
-  link.download = `la-bolaria-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  link.download = `la-bolaria-backup-${new Date().toISOString().slice(0, 10)}.zip`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(file), 1000);
-  showFeedback('Backup do banco exportado.');
+  showFeedback('Backup ZIP do banco e das fotos exportado.');
+}
+
+async function uploadBackupZip(file) {
+  const upload = await adminRequest('/api/admin/backup/import/start', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  const uploadId = upload.uploadId;
+  if (typeof uploadId !== 'string' || !/^[a-f0-9-]{36}$/i.test(uploadId)) {
+    throw new Error('O servidor retornou um identificador de envio inválido.');
+  }
+  try {
+    if (!Number.isSafeInteger(upload.chunkBytes) || upload.chunkBytes <= 0) {
+      throw new Error('O servidor retornou um tamanho de parte inválido.');
+    }
+    const chunks = Math.ceil(file.size / upload.chunkBytes);
+    for (let index = 0; index < chunks; index += 1) {
+      const start = index * upload.chunkBytes;
+      const part = file.slice(start, Math.min(start + upload.chunkBytes, file.size));
+      await adminRequest(`/api/admin/backup/import/chunk/${encodeURIComponent(uploadId)}/${index}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: part,
+      });
+      showFeedback(`Enviando backup: ${Math.round(((index + 1) / chunks) * 100)}%.`);
+    }
+    return await adminRequest('/api/admin/backup/import/complete', {
+      method: 'POST',
+      body: JSON.stringify({ uploadId, size: file.size, chunks }),
+    });
+  } catch (error) {
+    try {
+      await adminRequest(`/api/admin/backup/import/cancel/${encodeURIComponent(uploadId)}`, { method: 'DELETE' });
+    } catch (cleanupError) {
+      console.error('Não foi possível cancelar o envio incompleto do backup.', cleanupError);
+      throw new Error(`${error.message} Também não foi possível limpar as partes temporárias do backup.`);
+    }
+    throw error;
+  }
 }
 
 async function importBackup(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const file = form.elements.namedItem('backup').files[0];
-  if (!file) throw new Error('Selecione um arquivo JSON de backup.');
-  if (file.size > 20 * 1024 * 1024) throw new Error('O arquivo de backup excede 20 MB.');
-
-  const content = await file.text();
-  try {
-    JSON.parse(content);
-  } catch {
-    throw new Error('O arquivo selecionado não contém JSON válido.');
+  if (!file) throw new Error('Selecione um arquivo ZIP ou JSON de backup.');
+  if (!file.size) throw new Error('O arquivo selecionado está vazio.');
+  const isZip = /\.zip$/i.test(file.name) || /zip/i.test(file.type);
+  if (file.size > (isZip ? 150 : 20) * 1024 * 1024) {
+    throw new Error(`O arquivo ${isZip ? 'ZIP' : 'JSON'} excede o limite permitido.`);
   }
-  if (!window.confirm('A importação substituirá todas as lojas, links, categorias e produtos atuais. Deseja continuar?')) return;
 
-  const result = await adminRequest('/api/admin/backup/import', { method: 'POST', body: content });
+  let result;
+  if (isZip) {
+    if (!window.confirm('A importação substituirá os dados atuais e restaurará as fotos incluídas no ZIP. Deseja continuar?')) return;
+    result = await uploadBackupZip(file);
+  } else {
+    const content = await file.text();
+    try {
+      JSON.parse(content);
+    } catch {
+      throw new Error('O arquivo selecionado não contém JSON válido.');
+    }
+    if (!window.confirm('A importação substituirá todas as lojas, links, categorias e produtos atuais. Deseja continuar?')) return;
+    result = await adminRequest('/api/admin/backup/import', { method: 'POST', body: content });
+  }
+
   form.reset();
   await refreshMenu();
-  showFeedback(`Backup importado: ${result.imported.units} lojas, ${result.imported.categories} categorias e ${result.imported.products} produtos.`);
+  showFeedback(`Backup importado: ${result.imported.units} lojas, ${result.imported.categories} categorias, ${result.imported.products} produtos e ${result.imported.images || 0} fotos.`);
 }
 
 async function handleLogin(event) {
@@ -368,17 +502,98 @@ async function handleLogin(event) {
     }),
   });
   adminState.token = result.token;
-  sessionStorage.setItem('labolaria-admin-token', result.token);
   form.reset();
+  if (result.needsSetup) {
+    showAccountSetup();
+    showFeedback('Primeiro acesso: crie uma nova senha e confirme o e-mail de recuperação.');
+    return;
+  }
+  sessionStorage.setItem('labolaria-admin-token', result.token);
   setAuthenticated(true);
   showFeedback('Acesso autorizado.');
   await refreshMenu();
+}
+
+async function handleAccountSetup(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  await adminRequest('/api/admin/account/setup', {
+    method: 'POST',
+    body: JSON.stringify({
+      password: adminFormValue(form, 'password'),
+      confirmPassword: adminFormValue(form, 'confirmPassword'),
+      recoveryEmail: adminFormValue(form, 'recoveryEmail'),
+      confirmRecoveryEmail: adminFormValue(form, 'confirmRecoveryEmail'),
+    }),
+  });
+  adminState.token = '';
+  form.reset();
+  setAuthenticated(false);
+  showFeedback('Enviamos um link de confirmação. Confirme o e-mail antes de entrar novamente.');
+}
+
+async function requestPasswordRecovery(event) {
+  event.preventDefault();
+  const result = await adminRequest('/api/auth/request-password-reset', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  showFeedback(result.message);
+  setAuthPanel('login-panel');
+}
+
+async function handlePasswordReset(event, token) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  await adminRequest('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({
+      token,
+      password: adminFormValue(form, 'password'),
+      confirmPassword: adminFormValue(form, 'confirmPassword'),
+    }),
+  });
+  form.reset();
+  history.replaceState(null, '', window.location.pathname);
+  setAuthPanel('login-panel');
+  showFeedback('Senha redefinida. Entre com a nova senha.');
+}
+
+async function confirmRecoveryEmail(token) {
+  await adminRequest('/api/auth/verify-recovery-email', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+  history.replaceState(null, '', window.location.pathname);
+  setAuthPanel('login-panel');
+  showFeedback('E-mail confirmado. Agora entre com sua nova senha.');
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
   if (!adminApiUrl) showFeedback('O painel precisa do endereço do Worker em script/config.js antes do primeiro acesso.', true);
   admin$('#login-form').addEventListener('submit', (event) => {
     handleLogin(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#account-setup-form').addEventListener('submit', (event) => {
+    handleAccountSetup(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#password-recovery-form').addEventListener('submit', (event) => {
+    requestPasswordRecovery(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#reset-password-form').addEventListener('submit', (event) => {
+    const token = new URLSearchParams(window.location.search).get('resetPassword');
+    if (!token) {
+      showFeedback('O link de redefinição é inválido ou expirou.', true);
+      return;
+    }
+    handlePasswordReset(event, token).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#show-password-recovery').addEventListener('click', () => setAuthPanel('password-recovery-panel'));
+  document.querySelectorAll('[data-auth-view="login"]').forEach((button) => {
+    button.addEventListener('click', () => {
+      history.replaceState(null, '', window.location.pathname);
+      setAuthPanel('login-panel');
+    });
   });
   admin$('#product-form').addEventListener('submit', (event) => {
     saveProduct(event).catch((error) => showFeedback(error.message, true));
@@ -414,12 +629,42 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   admin$('#unit-list').addEventListener('click', (event) => {
     const button = event.target.closest('[data-edit-link]');
-    if (!button) return;
-    const form = button.closest('[data-unit-form]');
-    const field = form.elements.namedItem(button.dataset.editLink);
-    field.disabled = false;
-    field.focus();
-    button.textContent = field.value.trim() ? 'Editando botão' : 'Adicionando botão';
+    if (button) {
+      const form = button.closest('[data-unit-form]');
+      const field = form.elements.namedItem(button.dataset.editLink);
+      field.disabled = false;
+      field.focus();
+      button.textContent = field.value.trim() ? 'Editando botão' : 'Adicionando botão';
+      return;
+    }
+
+    const addButton = event.target.closest('[data-add-custom-link]');
+    if (addButton) {
+      const form = addButton.closest('[data-unit-form]');
+      const list = form.querySelector('[data-custom-links-list]');
+      if (list.children.length >= 20) {
+        showFeedback('Cada loja pode ter até 20 botões personalizados.', true);
+        return;
+      }
+      list.insertAdjacentHTML('beforeend', renderCustomLinkRow());
+      list.lastElementChild.querySelector('[data-custom-link-title]').focus();
+      return;
+    }
+
+    const removeButton = event.target.closest('[data-remove-custom-link]');
+    if (removeButton) {
+      removeButton.closest('[data-custom-link]').remove();
+      return;
+    }
+
+    const moveButton = event.target.closest('[data-move-custom-link]');
+    if (moveButton) {
+      const row = moveButton.closest('[data-custom-link]');
+      const sibling = moveButton.dataset.moveCustomLink === 'up' ? row.previousElementSibling : row.nextElementSibling;
+      if (!sibling) return;
+      if (moveButton.dataset.moveCustomLink === 'up') row.parentElement.insertBefore(row, sibling);
+      else row.parentElement.insertBefore(sibling, row);
+    }
   });
   admin$('#logout').addEventListener('click', () => {
     sessionStorage.removeItem('labolaria-admin-token');
@@ -470,9 +715,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     admin$('#image-preview').classList.remove('hidden');
   });
 
+  const query = new URLSearchParams(window.location.search);
+  const verificationToken = query.get('verifyRecovery');
+  if (verificationToken) {
+    try {
+      await confirmRecoveryEmail(verificationToken);
+    } catch (error) {
+      showFeedback(error.message, true);
+    }
+    return;
+  }
+  if (query.has('resetPassword')) {
+    setAuthPanel('reset-password-panel');
+    return;
+  }
+
   if (!adminState.token || !adminApiUrl) return;
   try {
-    await adminRequest('/api/admin/session');
+    const session = await adminRequest('/api/admin/session');
+    if (session.needsSetup) {
+      adminState.token = '';
+      sessionStorage.removeItem('labolaria-admin-token');
+      showFeedback('Finalize a configuração inicial da conta.', true);
+      setAuthPanel('account-setup-panel');
+      return;
+    }
     setAuthenticated(true);
     await refreshMenu();
   } catch (error) {

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#96B08A" />
+  <title>Escolha sua loja · La Bolaria</title>
+  <link rel="icon" href="../favicon.ico" sizes="any" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bolaria: {
+              sage: '#96B08A', forest: '#3D5237', sageLight: '#E6EDE2',
+              cream: '#FAFBF8', olive: '#688048', oliveDark: '#3B4B26',
+              creamWarm: '#F5EAC8', gold: '#E3B45A',
+            },
+          },
+          fontFamily: {
+            serif: ['"Playfair Display"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <link rel="stylesheet" href="../css/style.css?v=3" />
+</head>
+<body class="min-h-screen bg-bolaria-cream font-sans text-bolaria-forest">
+  <main class="mx-auto flex min-h-screen w-full max-w-2xl flex-col justify-center px-5 py-12">
+    <header class="mb-8 text-center">
+      <p class="text-sm font-semibold uppercase tracking-[0.2em] text-bolaria-olive">La Bolaria</p>
+      <h1 class="mt-2 font-serif text-3xl font-semibold text-bolaria-oliveDark sm:text-4xl">Escolha sua loja</h1>
+    </header>
+    <div id="store-list" class="grid gap-4" aria-live="polite">
+      <p class="text-center text-bolaria-forest/70">Carregando lojas...</p>
+    </div>
+  </main>
+  <script src="../script/config.js"></script>
+  <script src="../script/stores.js?v=1"></script>
+</body>
+</html>

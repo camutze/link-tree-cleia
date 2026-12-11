@@ -1,0 +1,1 @@
+ALTER TABLE units ADD COLUMN custom_links TEXT NOT NULL DEFAULT '[]';
