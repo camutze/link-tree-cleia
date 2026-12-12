@@ -1955,3 +1955,25 @@ test('T05: admin reads and saves a store agenda, which reaches the public menu',
   const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
   assert.equal(menu.units[0].agenda.enabled, true);
 });
+
+function postOrder(env, body) {
+  return worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unitId: 'store-1', customerName: 'Cliente', fulfillment: 'pickup', ...body }),
+  }), env);
+}
+
+test('T06: an order with a made-to-order item must be scheduled', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234' });
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 },
+    { id: 'cake-2', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 48 },
+  );
+  assert.equal((await postOrder(env, { items: [{ productId: 'cake-1', quantity: 1 }] })).status, 201);
+  const refused = await postOrder(env, { items: [{ productId: 'cake-1', quantity: 1 }, { productId: 'cake-2', quantity: 1 }] });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).error, 'Este pedido tem item sob encomenda: escolha uma data.');
+  assert.equal(env.DB.orders.length, 1);
+});

@@ -125,7 +125,7 @@ async function getOrderProducts(env, items) {
   const placeholders = ids.map(() => '?').join(', ');
   const [result, variantResult] = await Promise.all([
     env.DB.prepare(
-      `SELECT id, name, price_cents, available FROM products WHERE id IN (${placeholders})`,
+      `SELECT id, name, price_cents, available, made_to_order, lead_time_hours FROM products WHERE id IN (${placeholders})`,
     ).bind(...ids).all(),
     env.DB.prepare(
       `SELECT id, product_id, name, price_cents, available FROM product_variants WHERE product_id IN (${placeholders})`,
@@ -172,7 +172,14 @@ async function getOrderProducts(env, items) {
       lineTotalCents,
     });
   }
-  return { snapshots, subtotalCents };
+  // Itens sob encomenda obrigam o agendamento; a antecedência deles soma-se à da loja.
+  const madeToOrder = [...products.values()].filter((product) => product.made_to_order === 1);
+  return {
+    snapshots,
+    subtotalCents,
+    hasMadeToOrder: madeToOrder.length > 0,
+    leadTimes: madeToOrder.map((product) => product.lead_time_hours ?? null),
+  };
 }
 
 function createDirectionsUrl(originAddress, destinationAddress) {
@@ -216,6 +223,9 @@ export async function handleCreateOrder(request, env, origin, url) {
 
   const catalog = await getOrderProducts(env, body.items);
   if (catalog.error) return responseJson({ error: catalog.error }, 409, origin);
+  if (catalog.hasMadeToOrder && body.agendamento == null) {
+    return responseJson({ error: 'Este pedido tem item sob encomenda: escolha uma data.' }, 400, origin);
+  }
   let deliveryAddress = '';
   let routeUrl = '';
   if (body.fulfillment === 'delivery') {
