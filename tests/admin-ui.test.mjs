@@ -1153,6 +1153,8 @@ test('Linktree shows WhatsApp only as a floating button, hidden when the store h
   const unit = { id: 'store-1', nome: 'Hauer', whatsapp: '+55 (41) 99999-1234' };
 
   assert.equal(context.linksForUnit(unit).some((link) => /whatsapp/i.test(`${link.title} ${link.icon}`)), false);
+  // O cardápio é o destaque da página (botão dourado).
+  assert.deepEqual([...context.linksForUnit(unit).filter((link) => link.highlight).map((link) => link.title)], ['Cardápio La Bolaria']);
   context.renderWhatsAppFloat(unit);
   assert.equal(classes.has('hidden'), false);
   assert.equal(classes.has('flex'), true);
