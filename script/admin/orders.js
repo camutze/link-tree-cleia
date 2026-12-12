@@ -362,8 +362,20 @@ function csvMoney(cents) {
 }
 
 /**
+ * Data agendada do pedido para o CSV (ex.: "20/12/2026 9h–12h"); vazio quando é "o quanto antes".
+ * Os campos `scheduledDate` (AAAA-MM-DD) e `scheduledSlot` (ex.: "09-12") chegam com os pedidos
+ * agendados (PLANO-AGENDAMENTOS.md); até lá a coluna fica vazia.
+ */
+function scheduledLabel(order) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(order.scheduledDate || '');
+  if (!match) return '';
+  const slot = /^(\d{2})-(\d{2})$/.exec(order.scheduledSlot || '');
+  return `${match[3]}/${match[2]}/${match[1]}${slot ? ` ${Number(slot[1])}h–${Number(slot[2])}h` : ''}`;
+}
+
+/**
  * CSV no padrão do Excel brasileiro: separador `;`, vírgula decimal, BOM UTF-8 e CRLF.
- * Começa com um cabeçalho do fechamento (caixa, data, lojas e totais), uma linha em branco
+ * Começa com um cabeçalho do fechamento (loja no título, caixa, data, contagens e total), uma linha em branco
  * e depois a tabela de pedidos.
  */
 function ordersToCsv(orders, { cashier = '', closedAt = Date.now() } = {}) {
@@ -371,19 +383,20 @@ function ordersToCsv(orders, { cashier = '', closedAt = Date.now() } = {}) {
   const approved = orders.filter((order) => order.status === 'approved');
   const orderTotal = (order) => order.subtotalCents + (order.fulfillment === 'delivery' ? order.deliveryFeeCents || 0 : 0);
   const countStatus = (status) => orders.filter((order) => order.status === status).length;
+  const stores = [...new Set(orders.map((order) => order.unitName).filter(Boolean))].join(', ');
   const summary = [
-    ['La Bolaria — Fechamento de caixa'],
+    [['La Bolaria', stores, 'Fechamento de caixa'].filter(Boolean).join(' — ')],
     ['Caixa', cashier],
     ['Fechado em', `${closed.day}/${closed.month}/${closed.year} ${closed.hour}:${closed.minute}`],
-    ['Lojas', [...new Set(orders.map((order) => order.unitName))].join(', ')],
     ['Pedidos', String(orders.length)],
+    ['Agendados', String(orders.filter((order) => order.scheduledDate).length)],
     ['Aprovados', String(approved.length)],
     ['Rejeitados', String(countStatus('rejected'))],
     ['Cancelados', String(countStatus('cancelled'))],
     ['Total aprovado (R$)', csvMoney(approved.reduce((sum, order) => sum + orderTotal(order), 0))],
     [],
   ];
-  const header = ['Pedido', 'Data', 'Hora', 'Loja', 'Cliente', 'WhatsApp', 'Situação', 'Modalidade', 'Endereço',
+  const header = ['Pedido', 'Data', 'Hora', 'Agendado para', 'Loja', 'Cliente', 'WhatsApp', 'Situação', 'Modalidade', 'Endereço',
     'Itens', 'Subtotal (R$)', 'Frete (R$)', 'Total (R$)', 'Observações'];
   const rows = orders.map((order) => {
     const when = brasiliaParts(order.createdAt);
@@ -392,6 +405,7 @@ function ordersToCsv(orders, { cashier = '', closedAt = Date.now() } = {}) {
       orderNumberLabel(order),
       `${when.day}/${when.month}/${when.year}`,
       `${when.hour}:${when.minute}`,
+      scheduledLabel(order),
       order.unitName,
       order.customerName,
       order.customerPhone || '',

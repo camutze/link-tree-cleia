@@ -1129,7 +1129,7 @@ test('closing the register downloads a Brazilian Excel CSV and refreshes the lis
   }, {
     id: 'b', number: '1212160000', status: 'rejected', unitName: 'Hauer', customerName: 'Bia', customerPhone: '',
     fulfillment: 'pickup', items: [{ quantity: 1, name: 'Broa' }], subtotalCents: 1200, deliveryFeeCents: null, notes: '',
-    createdAt: Date.UTC(2026, 11, 12, 19),
+    createdAt: Date.UTC(2026, 11, 12, 19), scheduledDate: '2026-12-20', scheduledSlot: '09-12',
   }];
   const requests = [];
   context.adminRequest = async (path) => { requests.push(path); return { closedAt: Date.UTC(2026, 11, 12, 22, 5), orders, pendingCount: 1 }; };
@@ -1150,11 +1150,11 @@ test('closing the register downloads a Brazilian Excel CSV and refreshes the lis
   assert.ok(blob.text.startsWith('﻿'), 'BOM para o Excel reconhecer UTF-8');
   // Cabeçalho do fechamento antes da tabela.
   assert.deepEqual(lines.slice(0, 10), [
-    '"La Bolaria — Fechamento de caixa"',
+    '"La Bolaria — Hauer — Fechamento de caixa"',
     '"Caixa";"Maria da Silva"',
     '"Fechado em";"12/12/2026 19:05"',
-    '"Lojas";"Hauer"',
     '"Pedidos";"2"',
+    '"Agendados";"1"',
     '"Aprovados";"1"',
     '"Rejeitados";"1"',
     '"Cancelados";"0"',
@@ -1162,8 +1162,9 @@ test('closing the register downloads a Brazilian Excel CSV and refreshes the lis
     '',
   ]);
   lines.splice(0, 10);
-  assert.match(lines[0], /^"Pedido";"Data";"Hora";"Loja";"Cliente"/);
-  assert.equal(lines[1], '"1212153045";"12/12/2026";"15:30";"Hauer";"\'=HYPERLINK(""x"")";"5541999991234";"Aprovado";"Entrega";"Rua ""A"", 1";"2x Bolo · Médio";"90,00";"8,75";"98,75";"sem açúcar"');
+  assert.match(lines[0], /^"Pedido";"Data";"Hora";"Agendado para";"Loja";"Cliente"/);
+  assert.equal(lines[1], '"1212153045";"12/12/2026";"15:30";"";"Hauer";"\'=HYPERLINK(""x"")";"5541999991234";"Aprovado";"Entrega";"Rua ""A"", 1";"2x Bolo · Médio";"90,00";"8,75";"98,75";"sem açúcar"');
+  assert.match(lines[2], /^"1212160000";"12\/12\/2026";"16:00";"20\/12\/2026 9h–12h";"Hauer"/);
   assert.match(lines[2], /"Retirada";"";"1x Broa";"12,00";"";"12,00";""$/);
   assert.match(feedback.at(-1), /Caixa fechado por Maria da Silva: 2 pedido\(s\) no CSV, 1 aprovado\(s\) somando R\$\s*98,75\. 1 pedido\(s\) pendente/);
   assert.equal(context.refreshed, true);

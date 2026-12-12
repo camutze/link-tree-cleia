@@ -103,6 +103,7 @@ O cardápio apenas mostra as opções; quem decide é sempre o Worker.
 - Mensagem de aprovação: `📅 Agendado para sáb 20/12 · 9h–12h`.
 - PDF: linha `AGENDADO: 20/12/2026 · 09:00–12:00` em destaque, logo abaixo do número do pedido.
 - CSV do fechamento: coluna “Agendado para”.
+- O CSV do fechamento já está pronto para isso: tem a linha “Agendados” no cabeçalho e a coluna “Agendado para”, que leem `scheduledDate` (`AAAA-MM-DD`) e `scheduledSlot` (`09-12`) de cada pedido. Basta `orderForAdmin` e o fechamento devolverem esses campos.
 - Fechar caixa (decisão 9): fecha só os pedidos decididos cuja data já passou, ou seja, a data agendada; quando não há agendamento, a data do pedido. Encomendas aprovadas para depois de hoje continuam.
 
 ## 6. Google Agenda
