@@ -27,7 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T01 a T18 feitas e publicadas (o cardápio já tem a escolha de data, mas a agenda segue desligada nas lojas). A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T19.
+**Andamento (12/12/2026):** T01 a T20 feitas e publicadas. O cardápio já tem a escolha de data e o painel já configura a agenda de cada loja; ela segue desligada em todas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T21.
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
@@ -238,7 +238,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 
 ## Parte 8 · Painel: configuração (pode ir em paralelo com a parte 7)
 
-### [ ] T19 · Produto "Sob encomenda" no formulário
+### [x] T19 · Produto "Sob encomenda" no formulário
 - **Arquivos:** [pages/admin.html](./pages/admin.html), dentro de `#product-form`, e [script/admin/catalog.js](./script/admin/catalog.js).
 - **HTML:** uma caixa "Sob encomenda" (`name="sobEncomenda"`) e um campo "Antecedência (horas)" (`name="antecedenciaHoras"`, `type="number"`, `min=0`, `max=720`). O campo só aparece com a caixa marcada; vazio significa "usar a da loja".
 - **JS:**
@@ -248,7 +248,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 - **Teste:** o payload de salvar leva os dois campos; editar preenche.
 - **Publicar:** não.
 
-### [ ] T20 · Agenda de cada loja
+### [x] T20 · Agenda de cada loja
 - **Arquivo:** [script/admin/units.js](./script/admin/units.js), no `renderUnitList`. A aba é "Lojas e backup".
 - **O que fazer:** em cada cartão de loja, um `<details>` "Agenda de encomendas" com um formulário **separado** (`data-unit-agenda-form="<id>"`) contendo:
   - ativar ou desativar;

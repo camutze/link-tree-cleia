@@ -62,7 +62,7 @@ function renderProductList() {
       </div>
       <div class="min-w-0 flex-1">
         <p class="truncate font-semibold">${escapeAdminHtml(product.nome)}</p>
-        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${productPriceSummary(product)}<span data-product-availability> · ${product.disponivel ? 'Disponível' : 'Indisponível'}</span></p>
+        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${productPriceSummary(product)}${product.sobEncomenda ? ' · Sob encomenda' : ''}<span data-product-availability> · ${product.disponivel ? 'Disponível' : 'Indisponível'}</span></p>
       </div>
       <div class="flex w-full items-center justify-end gap-1 sm:w-auto">
         <button type="button" data-edit-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">Editar</button>
@@ -208,6 +208,7 @@ function resetProductForm() {
   admin$('#image-preview').classList.add('hidden');
   admin$('#image-preview img').removeAttribute('src');
   renderSizeRows();
+  updateLeadTimeField();
   admin$('#new-product').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
@@ -222,6 +223,9 @@ function editProduct(product) {
   form.elements.namedItem('preco').value = product.preco ?? '';
   form.elements.namedItem('tags').value = (product.tags || []).join(', ');
   form.elements.namedItem('disponivel').checked = product.disponivel !== false;
+  form.elements.namedItem('sobEncomenda').checked = product.sobEncomenda === true;
+  form.elements.namedItem('antecedenciaHoras').value = product.antecedenciaHoras ?? '';
+  updateLeadTimeField();
   form.elements.namedItem('image').value = '';
   renderSizeRows(product.tamanhos || []);
   admin$('#product-form-title').textContent = 'Editar produto';
@@ -300,10 +304,29 @@ async function convertImageToWebP(file) {
   }
 }
 
+/** A antecedência só aparece para produto sob encomenda. */
+function updateLeadTimeField() {
+  const form = admin$('#product-form');
+  admin$('#lead-time-field').classList.toggle('hidden', !form.elements.namedItem('sobEncomenda').checked);
+}
+
+/** Antecedência em horas inteiras (0 a 720); em branco ou fora de encomenda, null (usa a da loja). */
+function readLeadTimeHours(form) {
+  if (!form.elements.namedItem('sobEncomenda').checked) return null;
+  const raw = adminFormValue(form, 'antecedenciaHoras').trim();
+  if (raw === '') return null;
+  const hours = Number(raw);
+  if (!Number.isSafeInteger(hours) || hours < 0 || hours > 720) {
+    throw new Error('Informe a antecedência em horas inteiras, de 0 a 720, ou deixe em branco para usar a da loja.');
+  }
+  return hours;
+}
+
 async function saveProduct(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const tamanhos = collectProductSizes(readSizeRows());
+  const antecedenciaHoras = readLeadTimeHours(form);
   const rawPrice = adminFormValue(form, 'preco').trim();
   const parsedPrice = tamanhos.length ? Math.min(...tamanhos.map((size) => size.preco)) : Number(rawPrice);
   if (!tamanhos.length && (rawPrice === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 100000)) {
@@ -329,6 +352,8 @@ async function saveProduct(event) {
     tags: adminFormValue(form, 'tags').split(',').map((tag) => tag.trim()).filter(Boolean),
     imageKey: adminState.imageKey,
     disponivel: form.elements.namedItem('disponivel').checked,
+    sobEncomenda: form.elements.namedItem('sobEncomenda').checked,
+    antecedenciaHoras,
   };
   if (adminState.editingProductId) {
     await adminRequest(`/api/admin/products/${encodeURIComponent(adminState.editingProductId)}`, {

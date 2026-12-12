@@ -1631,3 +1631,111 @@ test('T18: the order carries the schedule, the message shows it and a sold-out s
   })).searchParams.get('text');
   assert.match(message, /🧾 Pedido \*1912090000\*\n📅 \*Agendado para:\* sáb 19\/12 · 15h–18h\n/);
 });
+
+test('T19: product form sends made-to-order and lead time, and editing fills both', async () => {
+  const fields = {
+    nome: { value: 'Bolo de festa' }, categoria: { value: 'bolos' }, descricao: { value: '' }, preco: { value: '120' },
+    tags: { value: '' }, disponivel: { checked: true }, image: { value: '', files: [] },
+    sobEncomenda: { checked: true }, antecedenciaHoras: { value: '48' },
+  };
+  const form = { elements: { namedItem: (name) => fields[name] }, scrollIntoView() {}, reset() {} };
+  const leadField = { classList: fakeClassList() };
+  const stub = { classList: fakeClassList(), scrollIntoView() {}, removeAttribute() {}, querySelectorAll: () => [], innerHTML: '' };
+  const context = loadAdminScripts({
+    window: { LABOLARIA_API_URL: 'https://api.example.test', location: { origin: 'https://admin.example.test' } },
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => ({ '#product-form': form, '#lead-time-field': leadField })[selector] ?? stub,
+    },
+  });
+  const calls = [];
+  context.adminRequest = async (...args) => { calls.push(args); };
+  context.refreshMenu = async () => {};
+  context.showFeedback = () => {};
+  context.renderSizeRows = () => {};
+  context.renderCategoryOptions = () => {};
+
+  await context.saveProduct({ preventDefault() {}, currentTarget: form });
+  const sent = JSON.parse(calls[0][1].body);
+  assert.equal(sent.sobEncomenda, true);
+  assert.equal(sent.antecedenciaHoras, 48);
+
+  fields.antecedenciaHoras.value = '';
+  await context.saveProduct({ preventDefault() {}, currentTarget: form });
+  assert.equal(JSON.parse(calls[1][1].body).antecedenciaHoras, null);
+  fields.antecedenciaHoras.value = '1.5';
+  await assert.rejects(context.saveProduct({ preventDefault() {}, currentTarget: form }), /horas inteiras/);
+  fields.sobEncomenda.checked = false;
+  fields.antecedenciaHoras.value = '72';
+  await context.saveProduct({ preventDefault() {}, currentTarget: form });
+  const plain = JSON.parse(calls[2][1].body);
+  assert.equal(plain.sobEncomenda, false);
+  assert.equal(plain.antecedenciaHoras, null);
+
+  context.editProduct({ id: 'p1', nome: 'Bolo', categoria: 'bolos', preco: 10, sobEncomenda: true, antecedenciaHoras: 24 });
+  assert.equal(fields.sobEncomenda.checked, true);
+  assert.equal(fields.antecedenciaHoras.value, 24);
+  assert.equal(leadField.classList.contains('hidden'), false);
+  context.editProduct({ id: 'p2', nome: 'Torta', categoria: 'bolos', preco: 10, sobEncomenda: false, antecedenciaHoras: null });
+  assert.equal(fields.sobEncomenda.checked, false);
+  assert.equal(fields.antecedenciaHoras.value, '');
+  assert.equal(leadField.classList.contains('hidden'), true);
+});
+
+test('T20: the store agenda form builds the Worker JSON and shows Worker errors', async () => {
+  const slotRow = (id, label, start, end, capacity) => ({
+    dataset: { slotId: id, slotLabel: label },
+    querySelector: (selector) => ({
+      '[data-slot-start]': { value: start },
+      '[data-slot-end]': { value: end },
+      '[data-slot-capacity]': { value: String(capacity) },
+    })[selector],
+  });
+  const fields = { enabled: { checked: true }, leadTimeHours: { value: '48' }, maxDaysAhead: { value: '30' } };
+  const nodes = {
+    '[data-closed-weekday]': [0, 1, 2, 3, 4, 5, 6].map((day) => ({ dataset: { closedWeekday: String(day) }, checked: day === 0 || day === 1 })),
+    '[data-blocked-date]': [{ dataset: { blockedDate: '2026-12-25' } }, { dataset: { blockedDate: '2027-01-01' } }],
+    '[data-agenda-slot]': [slotRow('09-12', 'Manhã', '09', '12', 4), slotRow('15-18', 'Tarde', '14', '18', 6)],
+  };
+  const form = {
+    dataset: { unitAgendaForm: 'store-1' },
+    elements: { namedItem: (name) => fields[name] },
+    querySelectorAll: (selector) => nodes[selector],
+  };
+  const context = loadAdminScripts({
+    window: { LABOLARIA_API_URL: 'https://api.example.test', location: { origin: 'https://admin.example.test' } },
+  });
+  const calls = [];
+  const feedback = [];
+  context.refreshMenu = async () => {};
+  context.showFeedback = (message, isError = false) => feedback.push([message, isError]);
+  context.adminRequest = async (...args) => { calls.push(args); return { ok: true }; };
+
+  const agenda = context.readAgendaForm(form);
+  assert.deepEqual(JSON.parse(JSON.stringify(agenda)), {
+    enabled: true,
+    leadTimeHours: 48,
+    maxDaysAhead: 30,
+    closedWeekdays: [0, 1],
+    blockedDates: ['2026-12-25', '2027-01-01'],
+    // A faixa que mudou (15-18 → 14-18) perde o rótulo antigo; o Worker gera um novo.
+    slots: [{ id: '09-12', label: 'Manhã', capacity: 4 }, { id: '14-18', label: '', capacity: 6 }],
+  });
+
+  let prevented = false;
+  await context.saveUnitAgenda({ target: form, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(calls[0][0], '/api/admin/units/store-1/agenda');
+  assert.equal(calls[0][1].method, 'PUT');
+  assert.deepEqual(JSON.parse(calls[0][1].body), JSON.parse(JSON.stringify(agenda)));
+  assert.deepEqual(feedback.at(-1), ['Agenda salva.', false]);
+
+  context.adminRequest = async () => { throw new Error('Deixe pelo menos um dia da semana aberto.'); };
+  await assert.rejects(context.saveUnitAgenda({ target: form, preventDefault() {} }), /pelo menos um dia/);
+
+  fields.leadTimeHours.value = '';
+  assert.throws(() => context.readAgendaForm(form), /antecedência mínima em número inteiro/);
+
+  const main = readFileSync(new URL('../script/admin/main.js', import.meta.url), 'utf8');
+  assert.match(main, /\[data-unit-agenda-form\]'\)\) \{\n\s+saveUnitAgenda\(event\)\.catch\(\(error\) => showFeedback\(error\.message, true\)\)/);
+});

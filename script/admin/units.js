@@ -36,7 +36,8 @@ function renderPublicMenuLinks() {
 function renderUnitList() {
   renderPublicMenuLinks();
   admin$('#unit-list').innerHTML = adminState.units.map((unit) => `
-    <form data-unit-form="${escapeAdminHtml(unit.id)}" class="rounded-2xl bg-bolaria-cream p-4">
+    <div class="rounded-2xl bg-bolaria-cream p-4">
+    <form data-unit-form="${escapeAdminHtml(unit.id)}">
       <div class="flex items-center justify-between gap-3">
         <div class="min-w-0">
           <h3 class="font-semibold">${escapeAdminHtml(unit.nome)}</h3>
@@ -74,11 +75,18 @@ function renderUnitList() {
           </div>
         </section>
         <button type="submit" class="w-full rounded-full bg-bolaria-gold px-4 py-3 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Salvar alterações</button>
-        <div class="flex justify-end pt-1">
-          <button type="button" data-delete-unit="${escapeAdminHtml(unit.id)}" class="rounded-full px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Apagar loja</button>
-        </div>
       </div>
     </form>
+    <details data-unit-agenda="${escapeAdminHtml(unit.id)}" class="mt-3 rounded-xl border border-bolaria-sage/25 bg-white/70">
+      <summary class="cursor-pointer select-none p-3 text-sm font-semibold">📅 Agenda de encomendas <span class="font-normal text-bolaria-forest/60">· ${unit.agenda?.enabled ? 'ativa' : 'desligada'}</span></summary>
+      <form data-unit-agenda-form="${escapeAdminHtml(unit.id)}" class="space-y-3 px-3 pb-3">
+        <p class="text-xs text-bolaria-forest/65">Carregando agenda…</p>
+      </form>
+    </details>
+    <div class="flex justify-end pt-2">
+      <button type="button" data-delete-unit="${escapeAdminHtml(unit.id)}" class="rounded-full px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Apagar loja</button>
+    </div>
+    </div>
   `).join('');
   if (window.lucide) window.lucide.createIcons();
 }
@@ -115,6 +123,158 @@ async function saveUnit(event) {
   });
   await refreshMenu();
   showFeedback(`Configurações da unidade ${adminState.units.find((unit) => unit.id === unitId)?.nome || ''} atualizadas.`);
+}
+
+/* ---------- Agenda de encomendas da loja ---------- */
+const AGENDA_WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const AGENDA_HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'));
+
+function agendaHourOptions(selected) {
+  return AGENDA_HOURS.map((hour) => `<option value="${hour}" ${hour === selected ? 'selected' : ''}>${Number(hour)}h</option>`).join('');
+}
+
+/** Uma linha de faixa: início, fim e limite de pedidos. O rótulo salvo só é mantido se a faixa não mudar. */
+function renderAgendaSlotRow(slot = { id: '09-12', label: '', capacity: 5 }) {
+  const [start, end] = slot.id.split('-');
+  return `
+    <div data-agenda-slot data-slot-id="${escapeAdminHtml(slot.id)}" data-slot-label="${escapeAdminHtml(slot.label || '')}" class="flex flex-wrap items-end gap-2 rounded-xl bg-bolaria-cream p-2">
+      <label class="text-xs font-semibold">Início
+        <select data-slot-start class="mt-1 block rounded-lg border border-bolaria-sage/30 bg-white px-2 py-1.5 text-sm font-normal">${agendaHourOptions(start)}</select>
+      </label>
+      <label class="text-xs font-semibold">Fim
+        <select data-slot-end class="mt-1 block rounded-lg border border-bolaria-sage/30 bg-white px-2 py-1.5 text-sm font-normal">${agendaHourOptions(end)}</select>
+      </label>
+      <label class="text-xs font-semibold">Limite de pedidos
+        <input data-slot-capacity type="number" min="1" max="100" step="1" required value="${Number(slot.capacity) || 1}" class="mt-1 block w-24 rounded-lg border border-bolaria-sage/30 bg-white px-2 py-1.5 text-sm font-normal" />
+      </label>
+      <button type="button" data-remove-agenda-slot aria-label="Remover faixa" class="ml-auto rounded-lg px-2 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50">×</button>
+    </div>`;
+}
+
+function renderBlockedDateChip(date) {
+  const [year, month, day] = date.split('-');
+  return `
+    <span data-blocked-date="${escapeAdminHtml(date)}" class="inline-flex items-center gap-1 rounded-full bg-bolaria-cream px-2.5 py-1 text-xs font-semibold">
+      ${escapeAdminHtml(`${day}/${month}/${year}`)}
+      <button type="button" data-remove-blocked-date aria-label="Desbloquear ${escapeAdminHtml(`${day}/${month}/${year}`)}" class="font-bold text-red-700">×</button>
+    </span>`;
+}
+
+function renderAgendaForm(form, config) {
+  const inputClass = 'mt-1 w-full rounded-lg border border-bolaria-sage/30 bg-white px-2.5 py-2 text-sm font-normal';
+  form.innerHTML = `
+    <label class="flex items-center gap-2 text-sm font-semibold">
+      <input name="enabled" type="checkbox" ${config.enabled ? 'checked' : ''} class="h-4 w-4 accent-bolaria-olive" />
+      Aceitar pedidos agendados pelo cardápio
+    </label>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="text-xs font-semibold">Antecedência mínima (horas)
+        <input name="leadTimeHours" type="number" min="0" max="720" step="1" required value="${config.leadTimeHours}" class="${inputClass}" />
+      </label>
+      <label class="text-xs font-semibold">Dias à frente na agenda
+        <input name="maxDaysAhead" type="number" min="1" max="90" step="1" required value="${config.maxDaysAhead}" class="${inputClass}" />
+      </label>
+    </div>
+    <fieldset>
+      <legend class="text-xs font-semibold">Dias fechados</legend>
+      <div class="mt-1 flex flex-wrap gap-1.5">
+        ${AGENDA_WEEKDAYS.map((label, day) => `
+          <label class="inline-flex items-center gap-1 rounded-full bg-bolaria-cream px-2.5 py-1 text-xs font-semibold">
+            <input data-closed-weekday="${day}" type="checkbox" ${config.closedWeekdays.includes(day) ? 'checked' : ''} class="h-3.5 w-3.5 accent-bolaria-olive" /> ${label}
+          </label>`).join('')}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend class="text-xs font-semibold">Faixas de horário <span class="font-normal text-bolaria-forest/60">(até 8; o limite vale por dia)</span></legend>
+      <div data-agenda-slots class="mt-1 space-y-2">${config.slots.map((slot) => renderAgendaSlotRow(slot)).join('')}</div>
+      <button type="button" data-add-agenda-slot class="mt-2 rounded-full border border-bolaria-sage px-3 py-1.5 text-xs font-semibold hover:bg-bolaria-sageLight">+ Adicionar faixa</button>
+    </fieldset>
+    <fieldset>
+      <legend class="text-xs font-semibold">Datas bloqueadas <span class="font-normal text-bolaria-forest/60">(feriados, folgas)</span></legend>
+      <div class="mt-1 flex gap-2">
+        <input data-blocked-date-input type="date" aria-label="Data a bloquear" class="min-w-0 flex-1 rounded-lg border border-bolaria-sage/30 bg-white px-2.5 py-1.5 text-sm" />
+        <button type="button" data-add-blocked-date class="rounded-full border border-bolaria-sage px-3 py-1.5 text-xs font-semibold hover:bg-bolaria-sageLight">Adicionar</button>
+      </div>
+      <div data-blocked-dates class="mt-2 flex flex-wrap gap-1.5">${config.blockedDates.map(renderBlockedDateChip).join('')}</div>
+    </fieldset>
+    <button type="submit" class="w-full rounded-full bg-bolaria-olive px-4 py-2.5 text-sm font-bold text-white hover:bg-bolaria-oliveDark">Salvar agenda</button>`;
+}
+
+/** Ao abrir a agenda da loja, busca a configuração completa (o /api/menu não traz os limites). */
+async function loadUnitAgenda(details) {
+  if (!details.open || details.dataset.loaded === 'true') return;
+  const form = details.querySelector('[data-unit-agenda-form]');
+  try {
+    const { agenda } = await adminRequest(`/api/admin/units/${encodeURIComponent(details.dataset.unitAgenda)}/agenda`);
+    renderAgendaForm(form, agenda);
+    details.dataset.loaded = 'true';
+  } catch (error) {
+    form.innerHTML = `<p class="text-xs text-red-700">${escapeAdminHtml(error.message)}</p>`;
+    throw error;
+  }
+}
+
+function addAgendaSlotRow(form) {
+  const list = form.querySelector('[data-agenda-slots]');
+  const rows = list.querySelectorAll('[data-agenda-slot]');
+  if (rows.length >= 8) throw new Error('Cadastre no máximo 8 faixas de horário.');
+  const lastEnd = rows.length ? Number(rows[rows.length - 1].querySelector('[data-slot-end]').value) : 9;
+  const start = Math.min(lastEnd, 22);
+  const end = Math.min(start + 3, 23);
+  const id = `${String(start).padStart(2, '0')}-${String(end).padStart(2, '0')}`;
+  list.insertAdjacentHTML('beforeend', renderAgendaSlotRow({ id, label: '', capacity: 5 }));
+}
+
+function addBlockedDate(form) {
+  const input = form.querySelector('[data-blocked-date-input]');
+  const date = input.value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Escolha a data que deseja bloquear.');
+  const list = form.querySelector('[data-blocked-dates]');
+  if ([...list.querySelectorAll('[data-blocked-date]')].some((chip) => chip.dataset.blockedDate === date)) {
+    throw new Error('Essa data já está bloqueada.');
+  }
+  list.insertAdjacentHTML('beforeend', renderBlockedDateChip(date));
+  input.value = '';
+}
+
+/** Monta a agenda no formato do Worker (DEFAULT_SCHEDULE); o Worker valida e gera os rótulos. */
+function readAgendaForm(form) {
+  const whole = (name, label) => {
+    const raw = String(adminFormValue(form, name)).trim();
+    const value = Number(raw);
+    if (raw === '' || !Number.isSafeInteger(value)) throw new Error(`Informe ${label} em número inteiro.`);
+    return value;
+  };
+  return {
+    enabled: form.elements.namedItem('enabled').checked,
+    leadTimeHours: whole('leadTimeHours', 'a antecedência mínima'),
+    maxDaysAhead: whole('maxDaysAhead', 'quantos dias à frente a agenda abre'),
+    closedWeekdays: [...form.querySelectorAll('[data-closed-weekday]')]
+      .filter((box) => box.checked)
+      .map((box) => Number(box.dataset.closedWeekday)),
+    blockedDates: [...form.querySelectorAll('[data-blocked-date]')].map((chip) => chip.dataset.blockedDate),
+    slots: [...form.querySelectorAll('[data-agenda-slot]')].map((row) => {
+      const id = `${row.querySelector('[data-slot-start]').value}-${row.querySelector('[data-slot-end]').value}`;
+      return {
+        id,
+        label: row.dataset.slotId === id ? row.dataset.slotLabel || '' : '',
+        capacity: Number(row.querySelector('[data-slot-capacity]').value),
+      };
+    }),
+  };
+}
+
+async function saveUnitAgenda(event) {
+  event.preventDefault();
+  const form = event.target;
+  const unitId = form.dataset.unitAgendaForm;
+  const agenda = readAgendaForm(form);
+  await adminRequest(`/api/admin/units/${encodeURIComponent(unitId)}/agenda`, {
+    method: 'PUT',
+    body: JSON.stringify(agenda),
+  });
+  showFeedback('Agenda salva.');
+  await refreshMenu();
 }
 
 function makeStoreSlug(value) {

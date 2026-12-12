@@ -87,8 +87,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   admin$('#unit-list').addEventListener('submit', (event) => {
     if (event.target.matches('[data-unit-form]')) {
       saveUnit(event).catch((error) => showFeedback(error.message, true));
+    } else if (event.target.matches('[data-unit-agenda-form]')) {
+      saveUnitAgenda(event).catch((error) => showFeedback(error.message, true));
     }
   });
+  // "toggle" não borbulha: escuta na captura para abrir a agenda de qualquer loja.
+  admin$('#unit-list').addEventListener('toggle', (event) => {
+    if (event.target.matches?.('[data-unit-agenda]')) {
+      loadUnitAgenda(event.target).catch((error) => showFeedback(error.message, true));
+    }
+  }, true);
   showAdminTab(adminTabFromHash(window.location.hash));
   window.addEventListener('hashchange', () => {
     showAdminTab(adminTabFromHash(window.location.hash));
@@ -96,6 +104,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   admin$('#feedback').addEventListener('click', (event) => event.currentTarget.classList.add('hidden'));
   admin$('#unit-list').addEventListener('click', (event) => {
+    const agendaForm = event.target.closest('[data-unit-agenda-form]');
+    if (agendaForm) {
+      try {
+        if (event.target.closest('[data-add-agenda-slot]')) addAgendaSlotRow(agendaForm);
+        else if (event.target.closest('[data-remove-agenda-slot]')) event.target.closest('[data-agenda-slot]').remove();
+        else if (event.target.closest('[data-add-blocked-date]')) addBlockedDate(agendaForm);
+        else if (event.target.closest('[data-remove-blocked-date]')) event.target.closest('[data-blocked-date]').remove();
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
     const deleteUnitButton = event.target.closest('[data-delete-unit]');
     if (deleteUnitButton) {
       deleteUnit(deleteUnitButton.dataset.deleteUnit).catch((error) => showFeedback(error.message, true));
@@ -287,6 +307,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       showFeedback(error.message, true);
     }
   });
+  admin$('#product-form').elements.namedItem('sobEncomenda').addEventListener('change', updateLeadTimeField);
   admin$('#product-form').elements.namedItem('image').addEventListener('change', (event) => {
     const file = event.target.files[0];
     if (!file) return;
