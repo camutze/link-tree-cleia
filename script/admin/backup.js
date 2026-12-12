@@ -11,7 +11,7 @@ async function exportBackup() {
       throw new Error(`Não foi possível exportar o backup (${response.status}).`);
     }
     if (response.status === 401) {
-      sessionStorage.removeItem('labolaria-admin-token');
+      localStorage.removeItem('labolaria-admin-token');
       adminState.token = '';
       setAuthenticated(false);
     }

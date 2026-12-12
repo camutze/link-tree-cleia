@@ -17,7 +17,7 @@ function readStoredOrderSort() {
 }
 
 const adminState = {
-  token: sessionStorage.getItem('labolaria-admin-token') || '',
+  token: localStorage.getItem('labolaria-admin-token') || '',
   categories: [],
   products: [],
   units: [],
@@ -98,7 +98,7 @@ async function adminRequest(path, options = {}) {
     throw new Error(`Resposta inválida do servidor (${response.status}).`);
   }
   if (response.status === 401 && path.startsWith('/api/admin/')) {
-    sessionStorage.removeItem('labolaria-admin-token');
+    localStorage.removeItem('labolaria-admin-token');
     adminState.token = '';
     setAuthenticated(false);
   }

@@ -27,7 +27,7 @@ async function completeStoreGoogleSignIn(credential) {
   if (typeof result.token !== 'string' || !result.token) {
     throw new Error('O servidor não retornou uma sessão administrativa válida.');
   }
-  sessionStorage.setItem('labolaria-admin-token', result.token);
+  localStorage.setItem('labolaria-admin-token', result.token);
   window.location.assign('/pages/admin');
 }
 

@@ -13,7 +13,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 ## Estado implementado
 
 - Worker Cloudflare, D1 e R2; página inicial com seletor de lojas e painel administrativo.
-- Login exclusivo do Google Identity Services, vínculo de uma conta pelo `sub` em `admin_google_account` e sessão de 12 horas.
+- Login exclusivo do Google Identity Services, vínculo de uma conta pelo `sub` em `admin_google_account` e sessão de 12 horas; o token fica no `localStorage` (vale em todas as abas, para o link de aprovação não pedir login de novo) e “Sair” o apaga.
 - Catálogo compartilhado, painel de disponibilidade rápida, fotos WebP e botões personalizados por loja (até 20).
 - Backup ZIP autenticado do banco e imagens, com limites e importação em blocos; contém dados pessoais de pedidos e deve ser protegido.
 - Melhorias mobile do Linktree, autenticação Google direta na página inicial e animações da logo com suporte a `prefers-reduced-motion`.

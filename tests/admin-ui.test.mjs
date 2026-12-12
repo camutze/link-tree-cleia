@@ -7,7 +7,7 @@ function loadScript(file, globals = {}) {
   const context = vm.createContext({
     document: { addEventListener() {} },
     window: {},
-    sessionStorage: { getItem: () => '', setItem() {}, removeItem() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     ...globals,
   });
   vm.runInContext(readFileSync(new URL(file, import.meta.url), 'utf8'), context);
@@ -508,7 +508,7 @@ test('store landing starts Google sign-in directly and labels the store list', (
   assert.match(html, /script\/stores\.js\?v=\d+/);
   assert.match(script, /accounts\.google\.com\/gsi\/client/);
   assert.match(script, /\/api\/auth\/google/);
-  assert.match(script, /sessionStorage\.setItem\('labolaria-admin-token', result\.token\)/);
+  assert.match(script, /localStorage\.setItem\('labolaria-admin-token', result\.token\)/);
   assert.match(script, /window\.location\.assign\('\/pages\/admin'\)/);
 });
 
@@ -538,7 +538,7 @@ test('direct Google sign-in stores the verified session and opens the admin pane
     AbortController: class { signal = {}; abort() {} },
     setTimeout: () => 1,
     clearTimeout() {},
-    sessionStorage: { setItem(key, value) { stored[key] = value; } },
+    localStorage: { setItem(key, value) { stored[key] = value; } },
     window: {
       location: {
         origin: 'https://bolaria.example',
@@ -1011,7 +1011,7 @@ test('logout clears the admin session and redirects to root', () => {
   const assigned = [];
   let disabledAutoSelect = false;
   const context = loadAdminScripts( {
-    sessionStorage: {
+    localStorage: {
       getItem: () => 'active-token',
       setItem() {},
       removeItem(key) { removed.push(key); },

@@ -8,7 +8,7 @@ async function handleGoogleCredential(credential) {
     body: JSON.stringify({ credential }),
   });
   adminState.token = result.token;
-  sessionStorage.setItem('labolaria-admin-token', result.token);
+  localStorage.setItem('labolaria-admin-token', result.token);
   setAuthenticated(true);
   showFeedback(`Acesso autorizado para ${result.email}.`);
   await refreshMenu();
@@ -44,7 +44,7 @@ async function initializeGoogleSignIn() {
 }
 
 function logoutAdmin() {
-  sessionStorage.removeItem('labolaria-admin-token');
+  localStorage.removeItem('labolaria-admin-token');
   adminState.token = '';
   window.google?.accounts?.id?.disableAutoSelect();
   setAuthenticated(false);
@@ -301,7 +301,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         showFeedback(error.message, true);
       }
     } catch (error) {
-      sessionStorage.removeItem('labolaria-admin-token');
+      localStorage.removeItem('labolaria-admin-token');
       adminState.token = '';
       setAuthenticated(false);
       showFeedback(error.message, true);
