@@ -1020,8 +1020,8 @@ test('admin can export and replace validated database backups', async () => {
   const exportedFiles = unzipSync(new Uint8Array(await exported.arrayBuffer()));
   const exportedBackup = JSON.parse(strFromU8(exportedFiles['backup.json']));
   assert.equal(exportedBackup.format, 'la-bolaria-d1-backup');
-  // Versão 2: sem as colunas removidas na migration 0012, mesmo que o banco ainda as tenha.
-  assert.equal(exportedBackup.version, 2);
+  // Versão 3: sem as colunas removidas na migration 0012, mesmo que o banco ainda as tenha.
+  assert.equal(exportedBackup.version, 3);
   assert.equal('shape' in exportedBackup.tables.categories[0], false);
   assert.equal('art' in exportedBackup.tables.products[0], false);
   assert.equal('ifood_url' in exportedBackup.tables.products[0], false);
@@ -2237,4 +2237,78 @@ test('T13: the receipt shows the scheduled date and slot in a highlighted bar', 
   }), env)).json();
   const pdf = new TextDecoder().decode(await (await worker.fetch(new Request(link.url), env)).arrayBuffer());
   assert.ok(pdf.includes(hex('SÁB 19/12 · Manhã')));
+});
+
+test('T14: backup v3 keeps the agenda, made-to-order products and scheduled orders; v2 still imports', async () => {
+  const env = createEnv();
+  const config = JSON.stringify({ ...JSON.parse(SCHEDULE_ON) });
+  env.DB.units.push({
+    id: 'store-1', name: 'Loja', slug: 'loja', whatsapp: '', position: 0, location_url: '', instagram_url: '',
+    delivery99_url: '', ifood_url: '', yooga_url: '', facebook_url: '', custom_links: '[]', schedule_config: config,
+  });
+  env.DB.categories = [{ id: 'bolos', name: 'Bolos', icon: 'cake', color: '#688048', description: '', position: 0 }];
+  env.DB.products = [{
+    id: 'bolo', category_id: 'bolos', name: 'Bolo', description: '', tags: '[]', price_cents: 5000,
+    image_key: null, available: 1, made_to_order: 1, lead_time_hours: 48, position: 0,
+  }];
+  const items = JSON.stringify([{ productId: 'bolo', name: 'Bolo', quantity: 1, unitPriceCents: 5000, lineTotalCents: 5000 }]);
+  const order = {
+    id: 'agendado', unit_id: 'store-1', customer_name: 'Ana', customer_phone: '5541999991234', items, notes: '',
+    fulfillment: 'pickup', delivery_address: '', subtotal_cents: 5000, status: 'approved', payment_status: 'pending',
+    created_at: Date.now(), scheduled_date: '2026-12-19', scheduled_slot: '09-12', calendar_event_id: null, calendar_sync_error: null,
+  };
+  env.DB.orders.push(order);
+  const token = await login(env);
+  const headers = { Origin: origin, Authorization: `Bearer ${token}` };
+
+  const exported = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/export', { headers }), env);
+  assert.equal(exported.status, 200, exported.status === 200 ? '' : await exported.clone().text());
+  const backup = JSON.parse(strFromU8(unzipSync(new Uint8Array(await exported.arrayBuffer()))['backup.json']));
+  assert.equal(backup.version, 3);
+  assert.equal(backup.tables.units[0].schedule_config, config);
+  assert.equal(backup.tables.products[0].made_to_order, 1);
+  assert.equal(backup.tables.products[0].lead_time_hours, 48);
+  assert.equal(backup.tables.orders[0].scheduled_date, '2026-12-19');
+
+  const importBackup = (data) => worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/import', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  }), env);
+  const withOrder = (changes) => ({ ...backup, tables: { ...backup.tables, orders: [{ ...order, ...changes }] } });
+
+  const imported = await importBackup(backup);
+  assert.equal(imported.status, 200);
+  const ordersInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO orders'));
+  assert.match(ordersInsert.query, /scheduled_date, scheduled_slot, calendar_event_id, calendar_sync_error\) SELECT/);
+  assert.equal(JSON.parse(ordersInsert.boundValues[0])[0].scheduled_slot, '09-12');
+  assert.match(env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO units')).query,
+    /COALESCE\(json_extract\(value, '\$\.schedule_config'\), '\{\}'\)/);
+  assert.match(env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products')).query,
+    /COALESCE\(json_extract\(value, '\$\.made_to_order'\), 0\)/);
+
+  for (const changes of [
+    { scheduled_date: '2026-02-30' },
+    { scheduled_slot: '12-09' },
+    { scheduled_slot: null },
+    { calendar_event_id: 42 },
+  ]) {
+    assert.equal((await importBackup(withOrder(changes))).status, 400, JSON.stringify(changes));
+  }
+  const badProduct = { ...backup, tables: { ...backup.tables, products: [{ ...backup.tables.products[0], lead_time_hours: 721 }] } };
+  assert.equal((await importBackup(badProduct)).status, 400);
+  const badUnit = { ...backup, tables: { ...backup.tables, units: [{ ...backup.tables.units[0], schedule_config: 'x'.repeat(10001) }] } };
+  assert.equal((await importBackup(badUnit)).status, 400);
+
+  // Backup v2: sem as colunas novas; a restauração usa os padrões do schema.
+  const strip = (row, fields) => Object.fromEntries(Object.entries(row).filter(([key]) => !fields.includes(key)));
+  const v2 = {
+    ...backup,
+    version: 2,
+    tables: {
+      ...backup.tables,
+      units: backup.tables.units.map((row) => strip(row, ['schedule_config'])),
+      products: backup.tables.products.map((row) => strip(row, ['made_to_order', 'lead_time_hours'])),
+      orders: backup.tables.orders.map((row) => strip(row, ['scheduled_date', 'scheduled_slot', 'calendar_event_id', 'calendar_sync_error'])),
+    },
+  };
+  assert.equal((await importBackup(v2)).status, 200);
 });

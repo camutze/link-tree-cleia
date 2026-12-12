@@ -8,6 +8,7 @@ import {
 import { invalidateMenuCache, validCategoryId } from './catalog.mjs';
 import { addCorsHeaders, isHttpsUrl, readJson, readLimitedBody, responseJson } from './http.mjs';
 import { MAX_ORDER_ITEM_NAME, MAX_ORDER_ITEMS } from './orders.mjs';
+import { isValidDate, MAX_LEAD_TIME_HOURS, parseSlotId } from './schedule.mjs';
 import { validateCustomLinks, validUnitSlug } from './units.mjs';
 
 const MAX_BACKUP_JSON_BYTES = 20 * 1024 * 1024;
@@ -20,8 +21,10 @@ const BACKUP_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 // Versão 2 (desde a migration 0012) não traz `categories.shape`, `products.art` nem `products.ifood_url`.
 // Backups da versão 1 continuam aceitos: esses campos são ignorados na restauração.
-const BACKUP_VERSION = 2;
-const SUPPORTED_BACKUP_VERSIONS = new Set([1, 2]);
+// Versão 3 (desde a migration 0014) traz agenda das lojas, produtos sob encomenda e pedidos agendados.
+// Em backups v1 e v2 esses campos faltam e a restauração usa os padrões do schema.
+const BACKUP_VERSION = 3;
+const SUPPORTED_BACKUP_VERSIONS = new Set([1, 2, 3]);
 const LEGACY_CATEGORY_FIELDS = ['shape'];
 const LEGACY_PRODUCT_FIELDS = ['art', 'ifood_url'];
 
@@ -67,6 +70,10 @@ function validBackupRows(backup) {
     }
     if (unit.custom_links !== undefined && typeof unit.custom_links !== 'string') {
       return 'Os botões personalizados de uma loja do backup são inválidos.';
+    }
+    if (unit.schedule_config !== undefined
+      && (typeof unit.schedule_config !== 'string' || unit.schedule_config.length > 10000)) {
+      return 'A agenda de uma loja do backup é inválida.';
     }
     let customLinks;
     try { customLinks = JSON.parse(unit.custom_links ?? '[]'); } catch {
@@ -121,6 +128,12 @@ function validBackupRows(backup) {
       || !Number.isSafeInteger(product.position) || product.position < 0) {
       return 'Um ou mais produtos do backup são inválidos.';
     }
+    if ((product.made_to_order !== undefined && ![0, 1].includes(product.made_to_order))
+      || (product.lead_time_hours !== undefined && product.lead_time_hours !== null
+        && (!Number.isSafeInteger(product.lead_time_hours) || product.lead_time_hours < 0
+          || product.lead_time_hours > MAX_LEAD_TIME_HOURS))) {
+      return 'A encomenda de um ou mais produtos do backup é inválida.';
+    }
     productIds.add(product.id);
   }
 
@@ -169,6 +182,16 @@ function validBackupRows(backup) {
       || !['pending', 'paid', 'failed', 'refunded'].includes(order.payment_status)
       || !Number.isSafeInteger(order.created_at) || order.created_at < 0) {
       return 'Um ou mais pedidos do backup são inválidos.';
+    }
+    const hasDate = order.scheduled_date !== undefined && order.scheduled_date !== null;
+    const hasSlot = order.scheduled_slot !== undefined && order.scheduled_slot !== null;
+    const optionalText = (value) => value === undefined || value === null
+      || (typeof value === 'string' && value.length <= 1000);
+    if (hasDate !== hasSlot
+      || (hasDate && (typeof order.scheduled_date !== 'string' || !isValidDate(order.scheduled_date)))
+      || (hasSlot && (typeof order.scheduled_slot !== 'string' || !parseSlotId(order.scheduled_slot)))
+      || !optionalText(order.calendar_event_id) || !optionalText(order.calendar_sync_error)) {
+      return 'O agendamento de um ou mais pedidos do backup é inválido.';
     }
     if (items.some((item) => !item || typeof item.productId !== 'string'
       || typeof item.name !== 'string' || !item.name.trim() || item.name.length > MAX_ORDER_ITEM_NAME
@@ -237,13 +260,13 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
     env.DB.prepare('DELETE FROM admin_settings'),
     env.DB.prepare('DELETE FROM login_attempts'),
     env.DB.prepare(
-      'INSERT INTO units (id, name, whatsapp, position, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, slug, custom_links, delivery_origin_address) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.whatsapp\'), json_extract(value, \'$.position\'), json_extract(value, \'$.location_url\'), json_extract(value, \'$.instagram_url\'), json_extract(value, \'$.delivery99_url\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.yooga_url\'), json_extract(value, \'$.facebook_url\'), json_extract(value, \'$.slug\'), COALESCE(json_extract(value, \'$.custom_links\'), \'[]\'), COALESCE(json_extract(value, \'$.delivery_origin_address\'), \'\') FROM json_each(?)',
+      'INSERT INTO units (id, name, whatsapp, position, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, slug, custom_links, delivery_origin_address, schedule_config) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.whatsapp\'), json_extract(value, \'$.position\'), json_extract(value, \'$.location_url\'), json_extract(value, \'$.instagram_url\'), json_extract(value, \'$.delivery99_url\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.yooga_url\'), json_extract(value, \'$.facebook_url\'), json_extract(value, \'$.slug\'), COALESCE(json_extract(value, \'$.custom_links\'), \'[]\'), COALESCE(json_extract(value, \'$.delivery_origin_address\'), \'\'), COALESCE(json_extract(value, \'$.schedule_config\'), \'{}\') FROM json_each(?)',
     ).bind(JSON.stringify(units)),
     env.DB.prepare(
       'INSERT INTO categories (id, name, icon, color, description, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.icon\'), json_extract(value, \'$.color\'), json_extract(value, \'$.description\'), json_extract(value, \'$.position\') FROM json_each(?)',
     ).bind(JSON.stringify(categories)),
     env.DB.prepare(
-      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, available, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\') FROM json_each(?)',
+      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, available, made_to_order, lead_time_hours, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.available\'), COALESCE(json_extract(value, \'$.made_to_order\'), 0), json_extract(value, \'$.lead_time_hours\'), json_extract(value, \'$.position\') FROM json_each(?)',
     ).bind(JSON.stringify(restoredProducts)),
     env.DB.prepare(
       'INSERT INTO product_variants (id, product_id, name, price_cents, available, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.product_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\') FROM json_each(?)',
@@ -252,7 +275,7 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
       'INSERT INTO admin_settings (key, value) SELECT json_extract(value, \'$.key\'), json_extract(value, \'$.value\') FROM json_each(?)',
     ).bind(JSON.stringify(settings)),
     env.DB.prepare(
-      'INSERT INTO orders (id, unit_id, customer_name, customer_phone, items, notes, fulfillment, delivery_address, subtotal_cents, status, payment_status, created_at, delivery_fee_cents, status_updated_at, closed_at) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.unit_id\'), json_extract(value, \'$.customer_name\'), COALESCE(json_extract(value, \'$.customer_phone\'), \'\'), json_extract(value, \'$.items\'), json_extract(value, \'$.notes\'), json_extract(value, \'$.fulfillment\'), json_extract(value, \'$.delivery_address\'), json_extract(value, \'$.subtotal_cents\'), json_extract(value, \'$.status\'), json_extract(value, \'$.payment_status\'), json_extract(value, \'$.created_at\'), json_extract(value, \'$.delivery_fee_cents\'), COALESCE(json_extract(value, \'$.status_updated_at\'), json_extract(value, \'$.created_at\')), json_extract(value, \'$.closed_at\') FROM json_each(?)',
+      'INSERT INTO orders (id, unit_id, customer_name, customer_phone, items, notes, fulfillment, delivery_address, subtotal_cents, status, payment_status, created_at, delivery_fee_cents, status_updated_at, closed_at, scheduled_date, scheduled_slot, calendar_event_id, calendar_sync_error) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.unit_id\'), json_extract(value, \'$.customer_name\'), COALESCE(json_extract(value, \'$.customer_phone\'), \'\'), json_extract(value, \'$.items\'), json_extract(value, \'$.notes\'), json_extract(value, \'$.fulfillment\'), json_extract(value, \'$.delivery_address\'), json_extract(value, \'$.subtotal_cents\'), json_extract(value, \'$.status\'), json_extract(value, \'$.payment_status\'), json_extract(value, \'$.created_at\'), json_extract(value, \'$.delivery_fee_cents\'), COALESCE(json_extract(value, \'$.status_updated_at\'), json_extract(value, \'$.created_at\')), json_extract(value, \'$.closed_at\'), json_extract(value, \'$.scheduled_date\'), json_extract(value, \'$.scheduled_slot\'), json_extract(value, \'$.calendar_event_id\'), json_extract(value, \'$.calendar_sync_error\') FROM json_each(?)',
     ).bind(JSON.stringify(orders)),
   ];
   await env.DB.batch(statements);

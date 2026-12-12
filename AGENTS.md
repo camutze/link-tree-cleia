@@ -98,7 +98,7 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
 
 **Backup** ([cloudflare/backup.mjs](./cloudflare/backup.mjs))
 - ZIP autenticado com `backup.json` e as imagens, até 150 MB (JSON até 20 MB), enviado em partes de 25 MB.
-- Formato atual: versão 2; também importa a versão 1.
+- Formato atual: versão 3 (com agenda das lojas, sob encomenda e pedidos agendados); também importa as versões 1 e 2.
 - Contém dados pessoais de pedidos e deve ser protegido.
 
 **Painel**

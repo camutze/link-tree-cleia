@@ -27,7 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T01 a T13 feitas e publicadas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T14.
+**Andamento (12/12/2026):** T01 a T14 feitas e publicadas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T15.
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
@@ -179,7 +179,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 
 ## Parte 6 · Backup
 
-### [ ] T14 · Backup versão 3
+### [x] T14 · Backup versão 3
 - **Arquivo:** [cloudflare/backup.mjs](./cloudflare/backup.mjs).
 - **Passos:**
   1. `BACKUP_VERSION = 3` e `SUPPORTED_BACKUP_VERSIONS = new Set([1, 2, 3])`.
