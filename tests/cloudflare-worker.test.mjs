@@ -502,7 +502,7 @@ test('pickup orders can be registered without a customer phone number', async ()
   assert.equal(env.DB.orders[0].customer_phone, '');
 });
 
-test('delivery orders require an address and configured origin, then return a free Maps route link', async () => {
+test('delivery orders require an address and return a free Maps route link, with or without a store origin', async () => {
   const env = createEnv();
   const unit = { id: 'store-1', name: 'Loja', whatsapp: '5541999991234' };
   env.DB.units.push(unit);
@@ -521,8 +521,12 @@ test('delivery orders require an address and configured origin, then return a fr
 
   const missingAddress = await submit({});
   assert.equal(missingAddress.status, 400);
-  const missingOrigin = await submit({ address: 'Rua das Flores, Curitiba' });
-  assert.equal(missingOrigin.status, 409);
+  const withoutOrigin = await submit({ address: 'Rua das Flores, Curitiba' });
+  assert.equal(withoutOrigin.status, 201);
+  const withoutOriginRoute = new URL((await withoutOrigin.json()).routeUrl);
+  assert.equal(withoutOriginRoute.searchParams.has('origin'), false);
+  assert.equal(withoutOriginRoute.searchParams.get('destination'), 'Rua das Flores, Curitiba');
+  env.DB.orders.length = 0;
   unit.delivery_origin_address = 'Rua de origem, Curitiba';
   const response = await submit({
     address: 'Rua das Flores, Curitiba',

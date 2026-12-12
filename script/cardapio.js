@@ -368,16 +368,13 @@ function selectedFulfillment() {
   return $('#bag-fulfillment').querySelector('input[name="fulfillment"]:checked')?.value || 'pickup';
 }
 
+// Retirada e entrega aparecem sempre; escolher Entrega mostra os campos de endereço.
 function setupDeliveryOption() {
-  const unit = unidadeAtiva();
-  const option = $('#delivery-option');
   const fields = $('#delivery-fields');
   const fulfillment = $('#bag-fulfillment');
   const address = $('#delivery-address');
-  option.hidden = !unit.deliveryEnabled;
-  if (!unit.deliveryEnabled) fulfillment.querySelector('input[value="pickup"]').checked = true;
   const updateDeliveryFields = (event) => {
-    const deliverySelected = selectedFulfillment() === 'delivery' && unit.deliveryEnabled;
+    const deliverySelected = selectedFulfillment() === 'delivery';
     fields.classList.toggle('hidden', !deliverySelected);
     address.required = deliverySelected;
     if (!deliverySelected) {

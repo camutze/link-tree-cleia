@@ -178,7 +178,7 @@ async function getOrderProducts(env, items) {
 function createDirectionsUrl(originAddress, destinationAddress) {
   const directions = new URL('https://www.google.com/maps/dir/');
   directions.searchParams.set('api', '1');
-  directions.searchParams.set('origin', originAddress);
+  if (originAddress) directions.searchParams.set('origin', originAddress);
   directions.searchParams.set('destination', destinationAddress);
   directions.searchParams.set('travelmode', 'driving');
   return directions.toString();
@@ -228,10 +228,9 @@ export async function handleCreateOrder(request, env, origin, url) {
     if (deliveryAddress.length > 500) {
       return responseJson({ error: 'O endereço completo deve ter até 500 caracteres.' }, 400, origin);
     }
-    if (typeof unit.delivery_origin_address !== 'string' || !unit.delivery_origin_address.trim()) {
-      return responseJson({ error: 'Esta loja ainda não configurou o endereço de origem para entrega.' }, 409, origin);
-    }
-    routeUrl = createDirectionsUrl(unit.delivery_origin_address.trim(), deliveryAddress);
+    // Sem origem cadastrada, o Maps traça a rota a partir da localização de quem abrir o link.
+    const originAddress = typeof unit.delivery_origin_address === 'string' ? unit.delivery_origin_address.trim() : '';
+    routeUrl = createDirectionsUrl(originAddress, deliveryAddress);
     if (routeUrl.length > 2048) {
       return responseJson({ error: 'O endereço é longo demais para gerar o link da rota.' }, 400, origin);
     }

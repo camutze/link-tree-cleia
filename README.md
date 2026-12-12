@@ -8,7 +8,7 @@ O painel gerencia lojas, catálogo e disponibilidade. O cardápio é carregado s
 
 ## Pedidos e entrega
 
-- O cliente escolhe retirada ou entrega. Para entrega, informa o endereço em texto livre; a loja cadastra manualmente a origem no painel.
+- O cliente escolhe entre dois botões, Retirar na loja ou Entrega; Entrega mostra o campo de endereço (texto livre). As duas opções aparecem sempre. A origem da loja, cadastrada no painel, é opcional: sem ela, o link de rota parte da localização de quem abrir o link.
 - O pedido é salvo como pendente e o subtotal é recalculado no Worker. A mensagem inicial para WhatsApp inclui endereço, frete “a combinar”, link de rota de carro no Google Maps e o link “Para a loja aprovar”, que só funciona com o login Google da loja.
 - A referência de 7 km é apenas orientação para conferência humana: não há cálculo de distância nem rejeição automática. Maps URLs não precisam de API key.
 - Telefone é opcional em pedidos imediatos. Agendamento e a obrigatoriedade condicional do telefone ainda não foram implementados.

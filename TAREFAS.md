@@ -52,7 +52,7 @@ Conferido em produção, do mais recente para o mais antigo.
 
 - [x] **12/12/2026 — Link de aprovação, organização e checkout.**
   - A mensagem do pedido leva o link `/pages/admin?aprovar=<id>`. A loja, com login Google, aprova o pedido de retirada só por abrir o link; o de entrega abre destacado pedindo o frete combinado. O link é consumido e não aprova duas vezes.
-  - Checkout com dois botões (Retirar na loja / Entrega); Entrega mostra o endereço e foca o campo.
+  - Checkout com dois botões sempre visíveis (Retirar na loja / Entrega); Entrega mostra o endereço e foca o campo. Entrega não depende mais da origem cadastrada na loja (antes o botão sumia e o pedido era recusado).
   - Painel de pedidos separado por dia, com horário em destaque e ordem “mais antigos/mais recentes” (padrão: mais antigos).
   - `cloudflare/worker.mjs` dividido em módulos (`http`, `auth`, `catalog`, `units`, `orders`, `backup`); o worker ficou só com o roteamento.
   - Remoto do git atualizado para `git@github.com:camutze/la-bolaria.git`.

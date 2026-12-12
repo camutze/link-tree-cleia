@@ -202,7 +202,7 @@ test('cardapio requires an address for delivery, keeps phone optional and explai
   assert.match(html, /id="delivery-address"/);
   assert.doesNotMatch(html, /<select id="bag-fulfillment"/);
   assert.match(html, /type="radio" name="fulfillment" value="pickup" checked/);
-  assert.match(html, /id="delivery-option"[^>]*hidden[\s\S]*?type="radio" name="fulfillment" value="delivery"/);
+  assert.match(html, /<label id="delivery-option" class="fulfillment-option">[\s\S]*?type="radio" name="fulfillment" value="delivery"/);
   assert.match(html, /acima de 7 km/);
   assert.match(html, /Frete a combinar com a loja/);
   assert.doesNotMatch(html, /maps\.js|delivery-place-id|12 km|Maps API/i);
@@ -215,7 +215,6 @@ test('cardapio requires an address for delivery, keeps phone optional and explai
 
 test('delivery address becomes required only when delivery is selected', () => {
   const elements = {
-    'delivery-option': { hidden: true },
     'delivery-fields': { classList: { toggle(_className, hidden) { this.hidden = hidden; } } },
     'bag-fulfillment': {
       value: 'pickup',
@@ -243,10 +242,10 @@ test('delivery address becomes required only when delivery is selected', () => {
       querySelector(selector) { return elements[selector.slice(1)]; },
     },
   });
-  vm.runInContext("unidades = [{ id: 'store-1', deliveryEnabled: true }]; state.unidadeId = 'store-1'", context);
+  // Sem origem de entrega cadastrada, a opção Entrega continua disponível.
+  vm.runInContext("unidades = [{ id: 'store-1', deliveryEnabled: false }]; state.unidadeId = 'store-1'", context);
   context.setupDeliveryOption();
 
-  assert.equal(elements['delivery-option'].hidden, false);
   assert.equal(elements['delivery-address'].required, false);
   assert.equal(elements['delivery-address'].value, '');
   assert.equal(elements['delivery-address-details'].value, '');
