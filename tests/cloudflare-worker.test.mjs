@@ -1640,9 +1640,34 @@ test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet
   const logoAt = pdf.indexOf(`/F3 7 Tf`);
   assert.ok(logoAt > 0 && pdf.includes(hex(logoLine)));
   assert.ok(pdf.indexOf(hex('camutze solutions')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
-  assert.ok(pdf.includes(hex('WhatsApp: +55 (41) 99999-1234')));
+  // Retirada: nome em destaque (15 pt, negrito) e telefone formatado.
+  assert.match(pdf, new RegExp(`/F2 11 Tf [^<]*<${hex('RETIRADA NA LOJA')}>`));
+  assert.match(pdf, new RegExp(`/F2 15 Tf [^<]*<${hex('ANA')}>`));
+  assert.ok(pdf.includes(hex('Tel.: +55 (41) 99999-1234')));
   // 12:00 UTC = 09:00 em Brasília.
   assert.ok(pdf.includes(hex('PEDIDO 1212090000')), 'order number in DDMMHHMMSS');
+
+  // Entrega: nome e endereço grandes, entre linhas grossas, antes dos itens.
+  const delivery = new TextDecoder().decode(createOrderReceiptPdf({
+    id: '72f7769b-aaaa-4bbb-8ccc-000000000001',
+    unit_name: 'Loja',
+    customer_name: 'Bruno Lima',
+    customer_phone: '',
+    created_at: Date.UTC(2026, 11, 12, 12),
+    status_updated_at: Date.UTC(2026, 11, 12, 13),
+    fulfillment: 'delivery',
+    delivery_address: 'Rua XV, 10',
+    delivery_fee_cents: 800,
+    items: [{ quantity: 1, name: 'Bolo', lineTotalCents: 5000 }],
+    notes: '',
+    subtotal_cents: 5000,
+  }));
+  assert.match(delivery, new RegExp(`/F2 11 Tf [^<]*<${hex('ENTREGA')}>`));
+  assert.match(delivery, new RegExp(`/F2 15 Tf [^<]*<${hex('BRUNO LIMA')}>`));
+  assert.match(delivery, new RegExp(`/F2 13 Tf [^<]*<${hex('Rua XV, 10')}>`));
+  assert.match(delivery, /q 2 w /, 'linhas grossas em volta do destaque');
+  assert.ok(delivery.indexOf(hex('Rua XV, 10')) < delivery.indexOf(hex('ITENS')));
+  assert.doesNotMatch(delivery, new RegExp(hex('Tel.: ')));
 });
 
 test('admin can delete a store without orders and gets 409 when orders exist', async () => {

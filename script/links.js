@@ -129,13 +129,13 @@ function createLinkElement(link, index) {
     'fade-in-up group flex items-center gap-4 rounded-full p-2 pr-6 md:p-3 md:pr-8 md:gap-5 transition duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold focus-visible:ring-offset-2 focus-visible:ring-offset-bolaria-cream';
 
   const variant = link.highlight
-    ? 'bg-gradient-to-r from-[#F2C462] via-bolaria-gold to-bolaria-caramel text-bolaria-oliveDark shadow-lg shadow-bolaria-caramel/45 ring-2 ring-white/80 hover:-translate-y-0.5 hover:shadow-xl hover:brightness-105'
+    ? 'bg-gradient-to-r from-bolaria-olive via-[#5A7340] to-bolaria-oliveDark text-white shadow-lg shadow-bolaria-olive/40 ring-2 ring-bolaria-gold/70 hover:-translate-y-0.5 hover:shadow-xl hover:brightness-110'
     : isAvailable
       ? 'link-colored bg-white text-bolaria-oliveDark ring-1 ring-black/5 shadow-sm hover:-translate-y-0.5 hover:shadow-md'
       : 'cursor-not-allowed bg-white/60 text-bolaria-oliveDark/60 ring-1 ring-black/5';
 
   const iconWrap = link.highlight
-    ? 'bg-white text-bolaria-caramel shadow-sm'
+    ? 'bg-bolaria-creamWarm text-bolaria-oliveDark shadow-sm'
     : 'link-icon';
 
   const trailing = isAvailable

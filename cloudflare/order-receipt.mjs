@@ -147,11 +147,13 @@ export function createOrderReceiptPdf(order) {
   const maxTextWidth = pageWidth - margin * 2;
   const lines = [];
   const addText = (text, { size = 9, bold = false, centered = false } = {}) => {
-    for (const line of wrapReceiptText(text, maxTextWidth, size)) {
+    // As larguras medidas são da Helvetica normal; o negrito é ~8% mais largo.
+    const width = bold ? maxTextWidth * 0.92 : maxTextWidth;
+    for (const line of wrapReceiptText(text, width, size)) {
       lines.push({ text: line, size, bold, centered, height: size + 3 });
     }
   };
-  const addRule = () => lines.push({ rule: true, height: 11 });
+  const addRule = (weight = 0.5) => lines.push({ rule: true, weight, height: weight > 1 ? 13 : 11 });
   const addLogo = (size = 7) => {
     const columns = Math.max(...RECEIPT_LOGO.map((line) => line.length));
     const x = (pageWidth - columns * 0.6 * size) / 2; // Courier: 600/1000 por caractere.
@@ -163,14 +165,17 @@ export function createOrderReceiptPdf(order) {
   addLogo();
   addText(`PEDIDO ${formatOrderNumber(order.created_at)}`, { size: 10, bold: true, centered: true });
   addText('PEDIDO APROVADO', { bold: true, centered: true });
-  addRule();
+  // Bloco de destaque: quem recebe (e onde, na entrega) em letra grande, para o motoboy
+  // ou o balcão lerem de longe. Linhas grossas separam do resto do recibo.
+  addRule(2);
+  addText(order.fulfillment === 'delivery' ? 'ENTREGA' : 'RETIRADA NA LOJA', { size: 11, bold: true, centered: true });
+  addText(order.customer_name.toUpperCase(), { size: 15, bold: true });
+  if (order.fulfillment === 'delivery') addText(order.delivery_address, { size: 13, bold: true });
+  if (order.customer_phone) addText(`Tel.: ${formatReceiptPhone(order.customer_phone)}`, { size: 11, bold: true });
+  addRule(2);
   addText(`Loja: ${order.unit_name}`, { bold: true });
-  addText(`Cliente: ${order.customer_name}`);
-  if (order.customer_phone) addText(`WhatsApp: ${formatReceiptPhone(order.customer_phone)}`);
   addText(`Criado em: ${formatReceiptDate(order.created_at)}`);
   addText(`Aprovado em: ${formatReceiptDate(order.status_updated_at)}`);
-  addText(order.fulfillment === 'delivery' ? 'Modalidade: Entrega' : 'Modalidade: Retirada');
-  if (order.fulfillment === 'delivery') addText(`Endereço: ${order.delivery_address}`);
   addRule();
   addText('ITENS', { bold: true });
   for (const item of order.items) {
@@ -197,7 +202,7 @@ export function createOrderReceiptPdf(order) {
     y -= line.height;
     if (line.rule) {
       const ruleY = y + 3;
-      content.push(`q 0.5 w ${margin} ${ruleY.toFixed(2)} m ${pageWidth - margin} ${ruleY.toFixed(2)} l S Q`);
+      content.push(`q ${line.weight} w ${margin} ${ruleY.toFixed(2)} m ${pageWidth - margin} ${ruleY.toFixed(2)} l S Q`);
       continue;
     }
     if (line.spacer || !line.text) continue;

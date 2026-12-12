@@ -306,16 +306,18 @@ body {
 
 /* Botões da página inicial: cada um com sua cor (--link) */
 .link-icon {
-  background: color-mix(in srgb, var(--link) 14%, white);
+  /* Fundo sempre no verde-sálvia da La Bolaria; o ícone mantém a cor da própria marca. */
+  background: #EDF2E8;
   color: var(--link);
-  transition: background 0.2s ease, color 0.2s ease;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
 }
 .link-colored:hover {
-  background: color-mix(in srgb, var(--link) 7%, white);
+  background: #F4F7F1;
+  box-shadow: 0 0 0 1.5px rgba(104, 128, 72, 0.45), 0 8px 20px -10px rgba(59, 75, 38, 0.35);
 }
 .link-colored:hover .link-icon {
-  background: var(--link);
-  color: #fff;
+  background: #DDE7D5;
+  box-shadow: inset 0 0 0 1.5px rgba(104, 128, 72, 0.35);
 }
 
 /* Assinatura do desenvolvedor */
