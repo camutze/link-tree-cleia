@@ -33,7 +33,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 
 ## Parte 2 · Banco
 
-### [ ] T01 · Escrever a migration 0014
+### [x] T01 · Escrever a migration 0014
 - **Arquivo novo:** `cloudflare/migrations/0014_scheduled_orders.sql`, com exatamente o SQL do PLANO §4: colunas em `orders`, `products` e `units`, mais o índice.
 - **Conferir localmente:** `npx wrangler d1 migrations apply la-bolaria-cardapio --local` deve aplicar sem erro. Depois, `npx wrangler d1 execute la-bolaria-cardapio --local --command "PRAGMA table_info(orders)"` deve listar `scheduled_date`.
 - **Pronto quando:** o arquivo está commitado e a aplicação local funciona.
