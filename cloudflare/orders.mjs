@@ -343,13 +343,12 @@ export async function handleCreateOrder(request, env, origin, url) {
     scheduledSlot: schedule?.slot.id ?? null,
     scheduledLabel: schedule?.label ?? '',
   };
-  await env.DB.prepare(
-    `INSERT INTO orders (
+  const columns = `INSERT INTO orders (
       id, unit_id, customer_name, customer_phone, items, notes, fulfillment,
       delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at,
       scheduled_date, scheduled_slot
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?)`,
-  ).bind(
+    )`;
+  const values = [
     order.id,
     order.unitId,
     order.customerName,
@@ -363,7 +362,23 @@ export async function handleCreateOrder(request, env, origin, url) {
     order.createdAt,
     order.scheduledDate,
     order.scheduledSlot,
-  ).run();
+  ];
+  if (!schedule) {
+    await env.DB.prepare(`${columns} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?)`)
+      .bind(...values).run();
+  } else {
+    // Contar e gravar na mesma instrução: dois pedidos simultâneos não estouram a faixa.
+    const inserted = await env.DB.prepare(
+      `${columns}
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM orders
+              WHERE unit_id = ? AND scheduled_date = ? AND scheduled_slot = ?
+                AND status IN ('pending', 'approved')) < ?`,
+    ).bind(...values, order.unitId, order.scheduledDate, order.scheduledSlot, schedule.slot.capacity).run();
+    if (!inserted.meta?.changes) {
+      return responseJson({ error: 'Essa faixa acabou de esgotar. Escolha outro horário.' }, 409, origin);
+    }
+  }
   return responseJson(order, 201, origin);
 }
 

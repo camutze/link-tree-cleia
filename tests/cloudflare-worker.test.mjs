@@ -169,6 +169,13 @@ class MockDatabase {
           return { meta: { changes: 1 } };
         }
         if (query.startsWith('INSERT INTO orders')) {
+          // Pedido agendado: INSERT … SELECT … WHERE (contagem da faixa) < capacidade.
+          if (query.includes('SELECT COUNT(*) FROM orders')) {
+            const [unitId, date, slot, capacity] = values.slice(13);
+            const used = database.orders.filter((order) => order.unit_id === unitId && order.scheduled_date === date
+              && order.scheduled_slot === slot && ['pending', 'approved'].includes(order.status)).length;
+            if (used >= capacity) return { meta: { changes: 0 } };
+          }
           database.orders.push({
             id: values[0],
             unit_id: values[1],
@@ -2076,4 +2083,28 @@ test('T08: scheduled orders need a phone and a valid date and slot', async () =>
   // Pedido comum continua sem agendamento.
   const plain = await (await postOrder(env, { items })).json();
   assert.deepEqual([plain.scheduledDate, plain.scheduledSlot, plain.scheduledLabel], [null, null, '']);
+});
+
+test('T09: the last slot vacancy goes to only one of two orders', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  const oneVacancy = JSON.stringify({ ...JSON.parse(SCHEDULE_ON), slots: [{ id: '09-12', capacity: 1 }] });
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234', schedule_config: oneVacancy });
+  env.DB.products.push({ id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 });
+  const body = {
+    items: [{ productId: 'cake-1', quantity: 1 }],
+    customerPhone: '41999991234',
+    agendamento: { data: addDays(brasiliaToday().date, 5), faixa: '09-12' },
+  };
+  const [first, second] = await Promise.all([postOrder(env, body), postOrder(env, body)]);
+  assert.deepEqual([first.status, second.status].sort(), [201, 409]);
+  const refused = first.status === 409 ? first : second;
+  assert.equal((await refused.json()).error, 'Essa faixa acabou de esgotar. Escolha outro horário.');
+  assert.equal(env.DB.orders.length, 1);
+
+  // Rejeitar libera a vaga; pedido "o quanto antes" nunca é barrado pela faixa.
+  env.DB.orders[0].status = 'rejected';
+  assert.equal((await postOrder(env, body)).status, 201);
+  assert.equal((await postOrder(env, { items: body.items })).status, 201);
+  assert.equal(env.DB.orders.length, 3);
 });
