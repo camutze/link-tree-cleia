@@ -27,12 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T03 a T10 estão feitos no branch `agenda-servidor` (worktree `../lb-agenda-servidor`), com testes, mas **sem publicar**. O código lê as colunas da migration 0014, então só pode ir para produção depois de T01 e T02. Ordem para publicar:
-1. T01 commitada no `main`;
-2. T02 aplicada;
-3. `git merge agenda-servidor` no `main`;
-4. `npm test`, push e `npm run deploy:worker`;
-5. conferir `/api/menu` e um pedido comum.
+**Andamento (12/12/2026):** T01 a T10 feitas e publicadas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T11.
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
@@ -47,7 +42,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Não faça:** aplicar no remoto, porque isso é o T02.
 - **Publicar:** não.
 
-### [ ] T02 · Aplicar a migration 0014 em produção
+### [x] T02 · Aplicar a migration 0014 em produção
 - Precisa do wrangler logado na conta da Cloudflare. Se não estiver, pare e peça ao usuário.
 - **Passos:**
   1. `mkdir -p ~/backups-la-bolaria && npx wrangler d1 export la-bolaria-cardapio --remote --output ~/backups-la-bolaria/d1-antes-0014-$(date +%F).sql`
