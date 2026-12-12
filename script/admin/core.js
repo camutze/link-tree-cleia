@@ -67,10 +67,20 @@ const UNIT_LINK_ICONS = {
   facebook: '<svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><path d="M13.5 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.5 1.6-1.5h1.7V3.9c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3V10H7.3v3h2.8v8h3.4z"/></svg>',
 };
 
+let feedbackTimer = null;
+
+/**
+ * Aviso flutuante no topo da tela, visível em qualquer ponto da rolagem (antes ficava só no
+ * topo da página e passava despercebido, como no "Apagar loja" recusado). Some sozinho:
+ * 6 s para confirmações, 12 s para erros; tocar nele fecha.
+ */
 function showFeedback(message, isError = false) {
   const feedback = admin$('#feedback');
   feedback.textContent = message;
-  feedback.className = `mb-5 rounded-2xl px-4 py-3 text-sm ${isError ? 'bg-red-50 text-red-800' : 'bg-bolaria-sageLight text-bolaria-forest'}`;
+  feedback.setAttribute('role', isError ? 'alert' : 'status');
+  feedback.className = `fixed inset-x-4 top-4 z-50 mx-auto max-w-xl cursor-pointer rounded-2xl px-4 py-3 text-sm font-medium shadow-lg ring-1 ${isError ? 'bg-red-50 text-red-800 ring-red-200' : 'bg-bolaria-sageLight text-bolaria-forest ring-bolaria-sage/40'}`;
+  if (feedbackTimer) globalThis.clearTimeout?.(feedbackTimer);
+  feedbackTimer = globalThis.setTimeout?.(() => feedback.classList.add('hidden'), isError ? 12000 : 6000) ?? null;
 }
 
 function escapeAdminHtml(value) {

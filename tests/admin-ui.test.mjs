@@ -1085,7 +1085,7 @@ test('store deletion requires typing the exact store name and reloads stores on 
   assert.equal(calls.length, 0);
   assert.equal(feedback.at(-1).isError, true);
 
-  promptReply = 'Hauer';
+  promptReply = ' hauer ';
   await context.deleteUnit('store-1');
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], '/api/admin/units/store-1');
@@ -1327,4 +1327,31 @@ test('customer order message ends with the store thanks before the approval link
   const source = readFileSync(new URL('../script/cardapio.js', import.meta.url), 'utf8');
   assert.match(source, /`💚 \*La Bolaria \$\{unit\.nome\} agradece!\*`,/);
   assert.doesNotMatch(source, /Aguardo a confirmação do pedido/);
+});
+
+test('admin feedback floats over the page and hides itself', () => {
+  const classes = new Set();
+  const attributes = {};
+  const timers = [];
+  const feedbackEl = {
+    textContent: '',
+    set className(value) { classes.clear(); value.split(/\s+/).forEach((name) => classes.add(name)); },
+    classList: { add: (name) => classes.add(name) },
+    setAttribute: (name, value) => { attributes[name] = value; },
+  };
+  const context = loadAdminScripts({
+    setTimeout: (callback, delay) => { timers.push([callback, delay]); return timers.length; },
+    clearTimeout() {},
+    document: { addEventListener() {}, querySelector: (selector) => (selector === '#feedback' ? feedbackEl : null) },
+  });
+  context.showFeedback('Esta loja tem pedidos e não pode ser apagada.', true);
+  assert.equal(feedbackEl.textContent, 'Esta loja tem pedidos e não pode ser apagada.');
+  assert.ok(classes.has('fixed') && classes.has('top-4') && classes.has('z-50'), 'visível em qualquer rolagem');
+  assert.equal(attributes.role, 'alert');
+  assert.equal(timers.at(-1)[1], 12000);
+  timers.at(-1)[0]();
+  assert.ok(classes.has('hidden'));
+  context.showFeedback('Loja salva.');
+  assert.equal(attributes.role, 'status');
+  assert.equal(timers.at(-1)[1], 6000);
 });

@@ -154,9 +154,10 @@ async function createUnit(event) {
 async function deleteUnit(unitId) {
   const unit = adminState.units.find((item) => item.id === unitId);
   if (!unit) return;
-  const typedName = window.prompt(`Para confirmar a exclusão permanente, digite o nome exato da loja: "${unit.nome}"`);
+  const typedName = window.prompt(`Para confirmar a exclusão permanente, digite o nome exato da loja: "${unit.nome}"\n\nLojas com pedidos (mesmo com o caixa fechado) não podem ser apagadas, para não perder o histórico.`);
   if (typedName === null) return;
-  if (typedName !== unit.nome) {
+  // Ignora espaços nas pontas e maiúsculas ("hauer" confirma "HAUER"), comuns no celular.
+  if (typedName.trim().toLocaleLowerCase('pt-BR') !== unit.nome.trim().toLocaleLowerCase('pt-BR')) {
     showFeedback('O nome digitado não confere. A loja não foi apagada.', true);
     return;
   }

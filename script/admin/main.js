@@ -89,6 +89,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       saveUnit(event).catch((error) => showFeedback(error.message, true));
     }
   });
+  admin$('#feedback').addEventListener('click', (event) => event.currentTarget.classList.add('hidden'));
   admin$('#unit-list').addEventListener('click', (event) => {
     const deleteUnitButton = event.target.closest('[data-delete-unit]');
     if (deleteUnitButton) {
