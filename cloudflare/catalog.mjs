@@ -1,6 +1,6 @@
 // Cardápio público, categorias, produtos, tamanhos e fotos no R2.
 import { addCorsHeaders, readJson, responseJson, UUID_PATTERN } from './http.mjs';
-import { normalizeScheduleConfig, publicScheduleConfig } from './schedule.mjs';
+import { MAX_LEAD_TIME_HOURS, normalizeScheduleConfig, publicScheduleConfig } from './schedule.mjs';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -105,6 +105,8 @@ function productForClient(row, apiOrigin, variants = []) {
     imageKey: row.image_key || '',
     disponivel: row.available === 1,
     tamanhos: variants.map(variantForClient),
+    sobEncomenda: row.made_to_order === 1,
+    antecedenciaHoras: row.lead_time_hours ?? null,
   };
 }
 
@@ -187,6 +189,14 @@ function validateProduct(body) {
     return 'Informe um preço válido. Use 0 se o produto for gratuito.';
   }
   if (body.imageKey && !/^products\/[a-f0-9-]+\.(jpg|png|webp)$/.test(body.imageKey)) return 'Imagem inválida.';
+  if (body.sobEncomenda !== undefined && typeof body.sobEncomenda !== 'boolean') {
+    return 'Informe se o produto é sob encomenda usando true ou false.';
+  }
+  if (body.antecedenciaHoras !== undefined && body.antecedenciaHoras !== null
+    && !(Number.isSafeInteger(body.antecedenciaHoras) && body.antecedenciaHoras >= 0
+      && body.antecedenciaHoras <= MAX_LEAD_TIME_HOURS)) {
+    return `A antecedência do produto deve ser um número inteiro de 0 a ${MAX_LEAD_TIME_HOURS} horas, ou vazia para usar a da loja.`;
+  }
   return null;
 }
 
@@ -289,7 +299,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     const { variants, priceCents } = productVariantRows(body);
     await env.DB.batch([
       env.DB.prepare(
-        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, available, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM products WHERE category_id = ?))',
+        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, available, made_to_order, lead_time_hours, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM products WHERE category_id = ?))',
       ).bind(
         id,
         body.categoria,
@@ -299,6 +309,8 @@ export async function handleCatalogAdmin(request, env, url, origin) {
         priceCents,
         body.imageKey || null,
         body.disponivel === false ? 0 : 1,
+        body.sobEncomenda ? 1 : 0,
+        body.antecedenciaHoras ?? null,
         body.categoria,
       ),
       ...insertVariantStatements(env, id, variants),
@@ -337,7 +349,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     // Manter os ids dos tamanhos preserva sacolas já abertas no cardápio.
     await env.DB.batch([
       env.DB.prepare(
-        'UPDATE products SET category_id = ?, name = ?, description = ?, tags = ?, price_cents = ?, image_key = ?, available = ? WHERE id = ?',
+        'UPDATE products SET category_id = ?, name = ?, description = ?, tags = ?, price_cents = ?, image_key = ?, available = ?, made_to_order = ?, lead_time_hours = ? WHERE id = ?',
       ).bind(
         body.categoria,
         body.nome.trim(),
@@ -346,6 +358,8 @@ export async function handleCatalogAdmin(request, env, url, origin) {
         priceCents,
         body.imageKey || null,
         body.disponivel === false ? 0 : 1,
+        body.sobEncomenda ? 1 : 0,
+        body.antecedenciaHoras ?? null,
         productMatch[1],
       ),
       env.DB.prepare('DELETE FROM product_variants WHERE product_id = ?').bind(productMatch[1]),

@@ -1868,3 +1868,49 @@ test('T03: /api/menu exposes each store public agenda without slot capacity', as
   assert.equal(JSON.stringify(on.agenda).includes('capacity'), false);
   assert.equal(off.agenda.enabled, false, 'loja sem schedule_config fica desligada');
 });
+
+test('T04: products can be made to order, with an optional lead time', async () => {
+  const env = createEnv();
+  const token = await login(env);
+  const send = (product, path = '/api/admin/products', method = 'POST') => worker.fetch(new Request(`https://api.example.workers.dev${path}`, {
+    method,
+    headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(product),
+  }), env);
+  const base = { nome: 'Bolo Decorado', categoria: 'bolos', descricao: '', preco: 120 };
+
+  assert.equal((await send({ ...base, sobEncomenda: 'sim' })).status, 400);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: -1 })).status, 400);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 1.5 })).status, 400);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 721 })).status, 400);
+
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 48 })).status, 201);
+  const insert = env.DB.batchStatements[0];
+  assert.match(insert.query, /available, made_to_order, lead_time_hours, position/);
+  assert.deepEqual(insert.boundValues.slice(7, 10), [1, 1, 48]);
+
+  // Sem os campos (painel antigo): produto comum, antecedência da loja.
+  assert.equal((await send({ ...base, antecedenciaHoras: null })).status, 201);
+  assert.deepEqual(env.DB.batchStatements[0].boundValues.slice(8, 10), [0, null]);
+
+  // Edição grava os dois campos antes do id.
+  const productId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  env.DB.prepare = ((prepare) => function (query) {
+    const statement = prepare.call(this, query);
+    if (query.startsWith('SELECT image_key FROM products WHERE id = ?')) statement.first = async () => ({ image_key: null });
+    return statement;
+  })(env.DB.prepare);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 72 }, `/api/admin/products/${productId}`, 'PUT')).status, 200);
+  const update = env.DB.batchStatements[0];
+  assert.match(update.query, /available = \?, made_to_order = \?, lead_time_hours = \? WHERE id = \?/);
+  assert.deepEqual(update.boundValues.slice(-3), [1, 72, productId]);
+
+  // O cardápio recebe sobEncomenda e antecedenciaHoras.
+  env.DB.products.length = 0;
+  env.DB.products.push(
+    { id: 'p-1', category_id: 'bolos', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 48, tags: '[]' },
+    { id: 'p-2', category_id: 'bolos', name: 'Fubá', price_cents: 3000, available: 1, tags: '[]' },
+  );
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  assert.deepEqual(menu.products.map((product) => [product.sobEncomenda, product.antecedenciaHoras]), [[true, 48], [false, null]]);
+});
