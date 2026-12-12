@@ -1,6 +1,7 @@
 // Lojas: slugs, links personalizados e origem de entrega.
 import { invalidateMenuCache } from './catalog.mjs';
 import { isHttpsUrl, readJson, responseJson } from './http.mjs';
+import { normalizeScheduleConfig, validateScheduleConfig } from './schedule.mjs';
 
 export const RESERVED_UNIT_SLUGS = new Set([
   'api', 'assets', 'cardapio', 'css', 'favicon', 'index', 'linktree', 'media', 'pages', 'script', 'src',
@@ -51,6 +52,24 @@ export async function handleUnitsAdmin(request, env, url, origin) {
     if (!created) return responseJson({ error: 'Esse endereço já está sendo usado por outra loja.' }, 409, origin);
     await invalidateMenuCache(url.origin);
     return responseJson({ id: created.id, slug: created.slug }, 201, origin);
+  }
+
+  // Agenda de encomendas da loja (PLANO-AGENDAMENTOS.md). O GET devolve a config completa,
+  // com as vagas de cada faixa, que o /api/menu público não mostra.
+  const unitAgendaMatch = url.pathname.match(/^\/api\/admin\/units\/([a-z0-9-]+)\/agenda$/i);
+  if (unitAgendaMatch && request.method === 'GET') {
+    const unit = await env.DB.prepare('SELECT id, schedule_config FROM units WHERE id = ?').bind(unitAgendaMatch[1]).first();
+    if (!unit) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
+    return responseJson({ agenda: normalizeScheduleConfig(unit.schedule_config) }, 200, origin);
+  }
+  if (unitAgendaMatch && request.method === 'PUT') {
+    const { config, error } = validateScheduleConfig(await readJson(request));
+    if (error) return responseJson({ error }, 400, origin);
+    const result = await env.DB.prepare('UPDATE units SET schedule_config = ? WHERE id = ?')
+      .bind(JSON.stringify(config), unitAgendaMatch[1]).run();
+    if (!result.meta?.changes) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
+    await invalidateMenuCache(url.origin);
+    return responseJson({ ok: true, agenda: config }, 200, origin);
   }
 
   const unitMatch = url.pathname.match(/^\/api\/admin\/units\/([a-z0-9-]+)$/i);

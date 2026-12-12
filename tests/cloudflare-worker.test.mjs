@@ -133,6 +133,12 @@ class MockDatabase {
           product.available = values[0];
           return { meta: { changes: 1 } };
         }
+        if (query.startsWith('UPDATE units SET schedule_config = ? WHERE id = ?')) {
+          const unit = database.units.find((item) => item.id === values[1]);
+          if (!unit) return { meta: { changes: 0 } };
+          unit.schedule_config = values[0];
+          return { meta: { changes: 1 } };
+        }
         if (query.startsWith('UPDATE units SET whatsapp = ?')) {
           const unit = database.units.find((item) => item.id === values.at(-1));
           if (!unit) return { meta: { changes: 0 } };
@@ -1913,4 +1919,39 @@ test('T04: products can be made to order, with an optional lead time', async () 
   );
   const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
   assert.deepEqual(menu.products.map((product) => [product.sobEncomenda, product.antecedenciaHoras]), [[true, 48], [false, null]]);
+});
+
+test('T05: admin reads and saves a store agenda, which reaches the public menu', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', slug: 'loja', whatsapp: '5541999991234', custom_links: '[]' });
+  const token = await login(env);
+  const agenda = (method, body, headers = { Origin: origin, Authorization: `Bearer ${token}` }, id = 'store-1') =>
+    worker.fetch(new Request(`https://api.example.workers.dev/api/admin/units/${id}/agenda`, {
+      method,
+      headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }), env);
+
+  assert.equal((await agenda('GET', null, { Origin: origin })).status, 401);
+  assert.equal((await agenda('PUT', { enabled: true }, { Origin: origin })).status, 401);
+
+  // Sem config: o padrão, desligado, com as vagas de cada faixa.
+  const initial = await (await agenda('GET')).json();
+  assert.equal(initial.agenda.enabled, false);
+  assert.equal(initial.agenda.slots[0].capacity, 5);
+  assert.equal((await agenda('GET', null, undefined, 'nao-existe')).status, 404);
+
+  const invalid = await agenda('PUT', { enabled: true, slots: [{ id: '12-09', capacity: 1 }] });
+  assert.equal(invalid.status, 400);
+  assert.match((await invalid.json()).error, /início antes do fim/);
+  assert.equal((await agenda('PUT', { enabled: true }, undefined, 'nao-existe')).status, 404);
+
+  const saved = await agenda('PUT', { enabled: true, slots: [{ id: '09-12', capacity: 3 }] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).agenda.slots, [{ id: '09-12', label: '9h–12h', capacity: 3 }]);
+  assert.equal(JSON.parse(env.DB.units[0].schedule_config).enabled, true);
+  assert.equal((await (await agenda('GET')).json()).agenda.slots[0].capacity, 3);
+
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  assert.equal(menu.units[0].agenda.enabled, true);
 });
