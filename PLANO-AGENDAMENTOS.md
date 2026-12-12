@@ -2,7 +2,7 @@
 
 Plano completo para um agente implementar a tarefa 2 do [TAREFAS.md](./TAREFAS.md). Escrito em 12/12/2026, a partir do código em `main`. Leia antes o [AGENTS.md](./AGENTS.md); as regras de publicação de lá valem aqui.
 
-**Como usar:** o trabalho está dividido em **10 partes** (seção 13), feitas em ordem, uma por vez. As seções 4 a 12 descrevem *o que* construir; a seção 13 diz *em que ordem* e qual seção cada parte cobre. **Parte 1 concluída; a próxima é a parte 2.**
+**Como usar:** o trabalho está dividido em **10 partes** (seção 13), feitas em ordem, uma por vez. As seções 4 a 12 descrevem *o que* construir; a seção 13 diz *em que ordem* e qual seção cada parte cobre. **Parte 1 concluída; a próxima é a parte 2.** Para agentes com pouco contexto, use os cartões T01 a T23 do [TAREFAS-AGENDAMENTOS.md](./TAREFAS-AGENDAMENTOS.md); eles cobrem as partes 2 a 10.
 
 ## 1. Objetivo e resultado esperado
 

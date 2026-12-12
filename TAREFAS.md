@@ -19,7 +19,7 @@ Tamanho: **P** = horas, **M** = um dia, **G** = vários dias.
 
 ## 2. Pedidos agendados e Google Agenda (G)
 
-O plano completo, dividido em 10 partes, está em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md) (seção 13). Antes da parte 3, confirmar com o usuário as decisões da seção 2 do plano, ou seguir com os padrões.
+O plano completo, dividido em 10 partes, está em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md) (seção 13). Para um agente com pouco contexto, a mesma coisa está quebrada em 23 cartões pequenos (T01 a T23) em [TAREFAS-AGENDAMENTOS.md](./TAREFAS-AGENDAMENTOS.md). Antes da parte 3, confirmar com o usuário as decisões da seção 2 do plano, ou seguir com os padrões.
 
 1. [x] Regras puras (`cloudflare/schedule.mjs` + testes).
 2. [ ] Migration 0014 (backup do D1 antes).
