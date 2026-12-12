@@ -10,7 +10,7 @@ import {
   readLimitedBody,
   responseJson,
 } from './http.mjs';
-import { createOrderReceiptPdf } from './order-receipt.mjs';
+import { createOrderReceiptPdf, formatOrderNumber } from './order-receipt.mjs';
 
 const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
 
@@ -237,6 +237,7 @@ export async function handleCreateOrder(request, env, origin, url) {
   }
 
   const id = crypto.randomUUID();
+  const createdAt = Date.now();
   const order = {
     id,
     unitId: unit.id,
@@ -250,7 +251,8 @@ export async function handleCreateOrder(request, env, origin, url) {
     subtotalCents: catalog.subtotalCents,
     status: 'pending',
     paymentStatus: 'pending',
-    createdAt: Date.now(),
+    createdAt,
+    number: formatOrderNumber(createdAt),
     unitName: unit.name,
     whatsapp: unit.whatsapp,
   };
@@ -300,7 +302,7 @@ export async function handleOrderReceipt(env, url, origin, orderId) {
   const headers = new Headers({
     ...NO_STORE,
     'Content-Type': 'application/pdf',
-    'Content-Disposition': `inline; filename="pedido-${order.id.slice(0, 8)}.pdf"`,
+    'Content-Disposition': `inline; filename="pedido-${formatOrderNumber(order.created_at)}.pdf"`,
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
@@ -352,6 +354,7 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
           status: order.status,
           paymentStatus: order.payment_status,
           createdAt: order.created_at,
+          number: formatOrderNumber(order.created_at),
           statusUpdatedAt: order.status_updated_at,
         };
       }),

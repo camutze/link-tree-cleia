@@ -514,7 +514,7 @@ function buildWhatsAppUrl(order) {
   );
   const msg = [
     `Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de confirmar este pedido:`,
-    `Pedido: #${order.id.slice(0, 8)}`,
+    `Pedido: ${order.number || order.id.slice(0, 8)}`,
     `Cliente: ${order.customerName}`,
     ...(order.customerPhone ? [`WhatsApp para contato: ${formatPhone(order.customerPhone)}`] : []),
     '',
@@ -728,7 +728,7 @@ async function submitOrder() {
     renderBag();
     renderGrid();
     if (popup.closed) {
-      throw new Error(`Pedido #${order.id.slice(0, 8)} registrado, mas a guia do WhatsApp foi fechada. Entre em contato com a loja para confirmar.`);
+      throw new Error(`Pedido ${order.number || order.id.slice(0, 8)} registrado, mas a guia do WhatsApp foi fechada. Entre em contato com a loja para confirmar.`);
     }
     popup.opener = null;
     popup.location.href = buildWhatsAppUrl(order);

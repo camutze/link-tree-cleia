@@ -111,6 +111,28 @@ function formatReceiptPhone(phone) {
   return match ? `+55 (${match[1]}) ${match[2]}-${match[3]}` : phone;
 }
 
+const ORDER_NUMBER_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Número legível do pedido: DDMMHHMMSS da criação, no horário de Brasília (ex.: 1212153045).
+ * Só para exibição; o `id` (UUID) continua sendo a chave. Dois pedidos no mesmo segundo
+ * teriam o mesmo número, o que é aceitável no volume da loja.
+ */
+export function formatOrderNumber(createdAt) {
+  const parts = Object.fromEntries(
+    ORDER_NUMBER_PARTS.formatToParts(new Date(createdAt)).map((part) => [part.type, part.value]),
+  );
+  return `${parts.day}${parts.month}${parts.hour}${parts.minute}${parts.second}`;
+}
+
 function formatReceiptDate(timestamp) {
   return new Date(timestamp).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
@@ -139,7 +161,7 @@ export function createOrderReceiptPdf(order) {
   const currency = (cents) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 
   addLogo();
-  addText(`PEDIDO #${order.id.slice(0, 8).toUpperCase()}`, { size: 10, bold: true, centered: true });
+  addText(`PEDIDO ${formatOrderNumber(order.created_at)}`, { size: 10, bold: true, centered: true });
   addText('PEDIDO APROVADO', { bold: true, centered: true });
   addRule();
   addText(`Loja: ${order.unit_name}`, { bold: true });

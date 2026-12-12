@@ -152,6 +152,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   admin$('#refresh-orders').addEventListener('click', () => {
     refreshOrders().catch((error) => showFeedback(error.message, true));
   });
+  admin$('#orders-list').addEventListener('toggle', (event) => {
+    const details = event.target.closest?.('[data-order-details]');
+    if (!details) return;
+    if (details.open) adminState.openOrderMessages.add(details.dataset.orderDetails);
+    else adminState.openOrderMessages.delete(details.dataset.orderDetails);
+  }, true);
   admin$('#orders-list').addEventListener('click', async (event) => {
     const actionButton = event.target.closest('[data-order-action]');
     if (actionButton) {

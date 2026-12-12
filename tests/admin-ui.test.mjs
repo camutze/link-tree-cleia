@@ -126,10 +126,12 @@ test('admin panel exposes pending orders, history, and manual human decisions', 
 
 test('approval records the manually agreed delivery fee and prepares a customer message', async () => {
   const context = loadAdminScripts( {
-    window: { confirm: (message) => { context.confirmation = message; return true; } },
+    window: { confirm: (message) => { context.confirmation = message; return true; }, LABOLARIA_API_URL: 'https://cleia.example' },
+    URL,
   });
   const order = {
     id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    number: '1212153045',
     customerName: 'Cliente',
     unitName: 'Loja',
     customerPhone: '5541999991234',
@@ -140,14 +142,23 @@ test('approval records the manually agreed delivery fee and prepares a customer 
     deliveryFeeCents: 875,
   };
   const message = context.buildOrderApprovalMessage(order);
+  assert.match(message, /Seu pedido 1212153045 da Loja foi aprovado/);
   assert.match(message, /Frete combinado: R\$\s*8,75/);
   assert.match(message, /Total: R\$\s*58,75/);
   assert.match(message, /Endereço de entrega: Rua das Flores, 123/);
 
   vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
   const requests = [];
-  context.adminRequest = async (...args) => { requests.push(args); };
+  const receiptExpiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  context.adminRequest = async (...args) => {
+    requests.push(args);
+    if (args[0].endsWith('/receipt-link')) {
+      return { url: `https://cleia.example/api/order-receipts/${order.id}.pdf?token=abc`, expiresAt: receiptExpiresAt };
+    }
+    return {};
+  };
   context.refreshOrders = async (view) => { context.refreshedView = view; };
+  context.highlightOrder = (id) => { context.highlighted = id; };
   context.showFeedback = (text) => { context.feedback = text; };
   const button = {
     dataset: { orderId: order.id, orderAction: 'approve' },
@@ -159,8 +170,13 @@ test('approval records the manually agreed delivery fee and prepares a customer 
   assert.match(context.confirmation, /frete combinado será R\$\s*8,75/);
   assert.equal(requests[0][0], `/api/admin/orders/${order.id}/approve`);
   assert.deepEqual(JSON.parse(requests[0][1].body), { deliveryFeeCents: 875 });
+  // Aprovar já gera o PDF e deixa a mensagem do pedido aberta no histórico.
+  assert.equal(requests[1][0], `/api/admin/orders/${order.id}/receipt-link`);
   assert.equal(context.refreshedView, 'history');
-  assert.match(context.feedback, /mensagem está no histórico/);
+  assert.equal(context.highlighted, order.id);
+  assert.equal(vm.runInContext(`adminState.openOrderMessages.has('${order.id}')`, context), true);
+  assert.match(context.buildOrderApprovalMessage(order), /PDF do pedido .*:\n.*order-receipts/);
+  assert.match(context.feedback, /PDF gerado.*mensagem está no histórico/);
   assert.equal(button.disabled, false);
 
   vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
@@ -170,7 +186,16 @@ test('approval records the manually agreed delivery fee and prepares a customer 
     disabled: false,
   };
   await assert.rejects(context.performOrderAction(invalidButton), /valor válido para o frete/);
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
+
+  // Se o PDF falhar, a aprovação continua valendo e o aviso explica o que fazer.
+  vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
+  context.adminRequest = async (path) => {
+    if (path.endsWith('/receipt-link')) throw new Error('falha no servidor');
+    return {};
+  };
+  await context.performOrderAction(button);
+  assert.match(context.feedback, /aprovado, mas o PDF não foi gerado \(falha no servidor\)/);
 });
 
 test('PDF receipt links are validated and added to the approval message', async () => {
@@ -917,7 +942,7 @@ test('approval link approves a pickup order only after the admin session is read
   const context = loadAdminScripts( {
     URLSearchParams,
     URL,
-    window: { location: { search: `?aprovar=${orderId.toUpperCase()}`, href: `https://cleia.example/pages/admin?aprovar=${orderId}` }, history: { replaceState(_s, _t, url) { feedback.push(`url:${url}`); } } },
+    window: { LABOLARIA_API_URL: 'https://cleia.example', location: { search: `?aprovar=${orderId.toUpperCase()}`, href: `https://cleia.example/pages/admin?aprovar=${orderId}` }, history: { replaceState(_s, _t, url) { feedback.push(`url:${url}`); } } },
     document: {
       addEventListener() {},
       querySelector(selector) {
@@ -931,27 +956,35 @@ test('approval link approves a pickup order only after the admin session is read
     },
   });
   assert.equal(vm.runInContext('adminState.approvalLinkOrderId', context), orderId);
-  let pending = [{ id: orderId, fulfillment: 'pickup', customerName: 'Ana', status: 'pending' }];
+  let pending = [{ id: orderId, number: '1212090807', fulfillment: 'pickup', customerName: 'Ana', status: 'pending' }];
   context.refreshOrders = async (view) => {
     vm.runInContext(`adminState.orders = ${JSON.stringify(view === 'pending' ? pending : [{ id: orderId, status: 'approved' }])}`, context);
   };
-  context.adminRequest = async (path, options) => { requests.push([path, options.method, options.body]); return {}; };
+  context.adminRequest = async (path, options) => {
+    requests.push([path, options.method, options.body]);
+    return path.endsWith('/receipt-link')
+      ? { url: `https://cleia.example/api/order-receipts/${orderId}.pdf?token=abc`, expiresAt: Date.now() + 60_000 }
+      : {};
+  };
   context.showFeedback = (message) => feedback.push(message);
 
   await context.handleApprovalLink();
-  assert.deepEqual(requests, [[`/api/admin/orders/${orderId}/approve`, 'POST', '{}']]);
-  assert.ok(feedback.some((message) => /aprovado pelo link/.test(message)));
+  assert.deepEqual(requests, [
+    [`/api/admin/orders/${orderId}/approve`, 'POST', '{}'],
+    [`/api/admin/orders/${orderId}/receipt-link`, 'POST', '{}'],
+  ]);
+  assert.ok(feedback.some((message) => /Pedido 1212090807 de Ana aprovado pelo link e PDF gerado/.test(message)));
   assert.ok(feedback.some((message) => message === 'url:https://cleia.example/pages/admin'));
 
   // O link é consumido: chamar de novo não aprova outra vez.
   await context.handleApprovalLink();
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
 
   // Entrega precisa do frete: o link só abre o pedido.
   vm.runInContext(`adminState.approvalLinkOrderId = '${orderId}'`, context);
   pending = [{ id: orderId, fulfillment: 'delivery', customerName: 'Ana', status: 'pending' }];
   await context.handleApprovalLink();
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
   assert.equal(rows.focused, true);
   assert.match(feedback.at(-1), /frete combinado/);
 });

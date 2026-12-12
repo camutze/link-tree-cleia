@@ -50,6 +50,7 @@ Depende da loja; não bloqueia as outras etapas.
 
 Conferido em produção, do mais recente para o mais antigo.
 
+- [x] **12/12/2026 — Pedidos: número legível e PDF automático (publicado).** Número do pedido DDMMHHMMSS no horário de Brasília (`formatOrderNumber` em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs); calculado de `created_at`, sem migration; o UUID continua sendo a chave) no painel, na mensagem do cliente, no PDF e no nome do arquivo. Aprovar (botão ou link da mensagem) já gera o link do PDF e abre a mensagem no histórico; “Gerar PDF” não fecha mais a mensagem nem faz a página pular (`adminState.openOrderMessages`).
 - [x] **12/12/2026 — Manutenção do código (publicado).** `script/admin.js` dividido em `script/admin/` (core, catalog, units, orders, backup, main); migration 0012 removeu `products.art`, `products.ifood_url`, `categories.shape` e as tabelas `admin_credentials`/`admin_recovery_tokens`; backup versão 2 (importa a 1). Backup do D1 antes: `~/backups-la-bolaria/d1-antes-0012-2026-12-12.sql`.
 - [x] **12/12/2026 — Pedidos da loja, painel e cache (publicado).**
   - Cardápio: WhatsApp com máscara `(41) 99999-9999`; sacola rola inteira (Nome/WhatsApp não somem com Entrega); endereço numa caixa só; tamanho selecionado legível no hover.

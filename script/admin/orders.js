@@ -8,10 +8,15 @@ function orderStatusLabel(status) {
   }[status] || 'Status desconhecido';
 }
 
+/** Número exibido do pedido (DDMMHHMMSS, calculado pelo Worker); cai para o início do id se faltar. */
+function orderNumberLabel(order) {
+  return order?.number || String(order?.id || '').slice(0, 8);
+}
+
 function buildOrderApprovalMessage(order) {
   const lines = [
     `Olá, ${order.customerName}!`,
-    `Seu pedido #${order.id.slice(0, 8)} da ${order.unitName} foi aprovado.`,
+    `Seu pedido ${orderNumberLabel(order)} da ${order.unitName} foi aprovado.`,
     '',
     'Resumo do pedido:',
     ...order.items.map((item) => `${item.quantity} x ${item.name} — ${formatAdminCurrency(item.lineTotalCents)}`),
@@ -91,7 +96,7 @@ function renderOrders() {
         ? `<button type="button" data-order-action="cancel" data-order-id="${escapeAdminHtml(order.id)}" class="rounded-full border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50">Cancelar pedido</button>`
         : '';
     const approvalMessage = order.status === 'approved'
-      ? `<details class="rounded-xl bg-bolaria-sageLight/60 p-3">
+      ? `<details data-order-details="${escapeAdminHtml(order.id)}" ${adminState.openOrderMessages.has(order.id) ? 'open' : ''} class="rounded-xl bg-bolaria-sageLight/60 p-3">
            <summary class="cursor-pointer text-sm font-semibold">Mensagem de aprovação para WhatsApp</summary>
            <textarea data-order-message readonly rows="8" aria-label="Mensagem de aprovação para ${escapeAdminHtml(order.customerName)}" class="mt-3 w-full rounded-lg border border-bolaria-sage/30 bg-white p-3 text-sm">${escapeAdminHtml(message)}</textarea>
            <div class="mt-3 rounded-xl border border-bolaria-sage/25 p-3">
@@ -122,7 +127,7 @@ function renderOrders() {
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 class="font-semibold"><time datetime="${escapeAdminHtml(new Date(order.createdAt).toISOString())}" class="mr-1 rounded-lg bg-bolaria-sageLight px-2 py-0.5 text-sm">${escapeAdminHtml(time)}</time> ${escapeAdminHtml(order.customerName)} <span class="font-normal text-bolaria-forest/60">· ${escapeAdminHtml(order.unitName)}</span></h3>
-            <p class="mt-1 text-xs text-bolaria-forest/65">Pedido #${escapeAdminHtml(order.id.slice(0, 8))} · ${new Date(order.createdAt).toLocaleString('pt-BR')}</p>
+            <p class="mt-1 text-xs text-bolaria-forest/65">Pedido <span class="font-semibold tabular-nums">${escapeAdminHtml(orderNumberLabel(order))}</span> · ${new Date(order.createdAt).toLocaleString('pt-BR')}</p>
           </div>
           <span class="rounded-full bg-bolaria-sageLight px-3 py-1 text-xs font-semibold">${orderStatusLabel(order.status)}</span>
         </div>
@@ -170,7 +175,6 @@ async function handleApprovalLink() {
   if (!orderId) return;
   adminState.approvalLinkOrderId = '';
   clearApprovalLinkFromUrl();
-  const shortId = orderId.slice(0, 8);
 
   await refreshOrders('pending');
   const order = adminState.orders.find((item) => item.id === orderId);
@@ -179,24 +183,26 @@ async function handleApprovalLink() {
     const decided = adminState.orders.find((item) => item.id === orderId);
     if (decided) {
       highlightOrder(orderId);
-      showFeedback(`O pedido #${shortId} já está ${orderStatusLabel(decided.status).toLowerCase()}.`, decided.status !== 'approved');
+      showFeedback(`O pedido ${orderNumberLabel(decided)} já está ${orderStatusLabel(decided.status).toLowerCase()}.`, decided.status !== 'approved');
     } else {
-      showFeedback(`O pedido #${shortId} do link não foi encontrado.`, true);
+      showFeedback(`O pedido ${orderId.slice(0, 8)} do link não foi encontrado.`, true);
     }
     return;
   }
+  const number = orderNumberLabel(order);
   if (order.fulfillment === 'delivery') {
     highlightOrder(orderId)?.querySelector('[data-delivery-fee]')?.focus();
-    showFeedback(`Pedido #${shortId} é de entrega: informe o frete combinado e toque em Aprovar.`);
+    showFeedback(`Pedido ${number} é de entrega: informe o frete combinado e toque em Aprovar.`);
     return;
   }
   await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/approve`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
-  showFeedback(`Pedido #${shortId} de ${order.customerName} aprovado pelo link. Revise a mensagem de confirmação no histórico.`);
-  await refreshOrders('history');
-  highlightOrder(orderId);
+  const receiptError = await showApprovedOrder(orderId);
+  showFeedback(receiptError
+    ? `Pedido ${number} de ${order.customerName} aprovado pelo link, mas o PDF não foi gerado (${receiptError.message}). Use “Gerar PDF” no pedido.`
+    : `Pedido ${number} de ${order.customerName} aprovado pelo link e PDF gerado. Revise a mensagem de confirmação no histórico.`, Boolean(receiptError));
 }
 
 async function refreshOrders(view = adminState.orderView) {
@@ -250,9 +256,11 @@ async function performOrderAction(button) {
       body: JSON.stringify(body),
     });
     if (action === 'approve') {
-      showFeedback('Pedido aprovado. A mensagem está no histórico para revisão e envio manual.');
       try {
-        await refreshOrders('history');
+        const receiptError = await showApprovedOrder(orderId);
+        showFeedback(receiptError
+          ? `Pedido aprovado, mas o PDF não foi gerado (${receiptError.message}). Use “Gerar PDF” no pedido.`
+          : 'Pedido aprovado e PDF gerado. A mensagem está no histórico para revisão e envio manual.', Boolean(receiptError));
       } catch (error) {
         showFeedback(`Pedido aprovado, mas não foi possível atualizar o histórico: ${error.message}`, true);
       }
@@ -269,6 +277,43 @@ async function performOrderAction(button) {
   }
 }
 
+/** Pede ao Worker o link assinado do PDF, valida e guarda em adminState.receiptLinks. */
+async function requestReceiptLink(orderId) {
+  const result = await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/receipt-link`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  const receiptUrl = new URL(result.url);
+  const expectedOrigin = new URL(adminUrl('/')).origin;
+  if (receiptUrl.origin !== expectedOrigin
+    || receiptUrl.pathname !== `/api/order-receipts/${orderId}.pdf`
+    || !receiptUrl.searchParams.has('token')
+    || !Number.isSafeInteger(result.expiresAt)
+    || result.expiresAt <= Date.now()
+    || result.expiresAt > Date.now() + 7 * 24 * 60 * 60 * 1000 + 5000) {
+    throw new Error('O servidor retornou um link de PDF inválido ou com validade incorreta.');
+  }
+  adminState.receiptLinks[orderId] = { url: receiptUrl.toString(), expiresAt: result.expiresAt };
+  return adminState.receiptLinks[orderId];
+}
+
+/**
+ * Depois de aprovar: gera o PDF, abre a mensagem do pedido no histórico e rola até ele.
+ * Falha no PDF não desfaz a aprovação; o botão "Gerar PDF" continua disponível.
+ */
+async function showApprovedOrder(orderId) {
+  let receiptError = null;
+  try {
+    await requestReceiptLink(orderId);
+  } catch (error) {
+    receiptError = error;
+  }
+  adminState.openOrderMessages.add(orderId);
+  await refreshOrders('history');
+  highlightOrder(orderId);
+  return receiptError;
+}
+
 async function generateOrderReceiptLink(button) {
   const orderId = button.dataset.orderId;
   const order = adminState.orders.find((item) => item.id === orderId);
@@ -276,25 +321,11 @@ async function generateOrderReceiptLink(button) {
 
   button.disabled = true;
   try {
-    const result = await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/receipt-link`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    const receiptUrl = new URL(result.url);
-    const expectedOrigin = new URL(adminUrl('/')).origin;
-    if (receiptUrl.origin !== expectedOrigin
-      || receiptUrl.pathname !== `/api/order-receipts/${orderId}.pdf`
-      || !receiptUrl.searchParams.has('token')
-      || !Number.isSafeInteger(result.expiresAt)
-      || result.expiresAt <= Date.now()
-      || result.expiresAt > Date.now() + 7 * 24 * 60 * 60 * 1000 + 5000) {
-      throw new Error('O servidor retornou um link de PDF inválido ou com validade incorreta.');
-    }
-    adminState.receiptLinks[orderId] = {
-      url: receiptUrl.toString(),
-      expiresAt: result.expiresAt,
-    };
+    await requestReceiptLink(orderId);
+    // A mensagem continua aberta e o foco volta ao mesmo botão, sem rolar a página.
+    adminState.openOrderMessages.add(orderId);
     renderOrders();
+    document.querySelector?.(`[data-order-receipt][data-order-id="${orderId}"]`)?.focus({ preventScroll: true });
     showFeedback('Link do PDF gerado. Ele expira em 7 dias e foi incluído na mensagem de aprovação.');
   } finally {
     button.disabled = false;

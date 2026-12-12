@@ -26,6 +26,8 @@ const adminState = {
   orderSort: readStoredOrderSort(),
   approvalLinkOrderId: readApprovalLinkOrderId(window.location?.search),
   receiptLinks: {},
+  // Pedidos com a "Mensagem de aprovação" aberta: renderOrders mantém abertos ao redesenhar.
+  openOrderMessages: new Set(),
   editingProductId: '',
   imageKey: '',
   imageUrl: '',

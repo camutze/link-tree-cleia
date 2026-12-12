@@ -499,6 +499,7 @@ test('pickup orders can be registered without a customer phone number', async ()
   assert.equal(order.routeUrl, '');
   assert.equal(order.subtotalCents, 5000);
   assert.equal(order.status, 'pending');
+  assert.match(order.number, /^\d{10}$/);
   assert.equal(env.DB.orders[0].customer_phone, '');
 });
 
@@ -657,6 +658,7 @@ test('admin orders list is authenticated and separates pending orders from histo
   assert.equal(pendingBody.orders[0].customerName, 'Cliente');
   assert.equal(pendingBody.orders[0].unitName, 'Loja');
   assert.equal(pendingBody.orders[0].items[0].lineTotalCents, 5000);
+  assert.match(pendingBody.orders[0].number, /^\d{10}$/);
 
   const history = await requestOrders('history');
   assert.equal(history.status, 200);
@@ -1580,6 +1582,8 @@ test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet
   assert.ok(logoAt > 0 && pdf.includes(hex(logoLine)));
   assert.ok(pdf.indexOf(hex('camutze dev')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
   assert.ok(pdf.includes(hex('WhatsApp: +55 (41) 99999-1234')));
+  // 12:00 UTC = 09:00 em Brasília.
+  assert.ok(pdf.includes(hex('PEDIDO 1212090000')), 'order number in DDMMHHMMSS');
 });
 
 test('admin can delete a store without orders and gets 409 when orders exist', async () => {
@@ -1655,4 +1659,12 @@ test('admin can delete a store without orders and gets 409 when orders exist', a
     if (originalCaches === undefined) delete globalThis.caches;
     else globalThis.caches = originalCaches;
   }
+});
+
+test('order number is DDMMHHMMSS in Brasília time', async () => {
+  const { formatOrderNumber } = await import('../cloudflare/order-receipt.mjs');
+  assert.equal(formatOrderNumber(Date.UTC(2026, 11, 12, 18, 30, 45)), '1212153045');
+  // Meia-noite em Brasília (03:00 UTC) vira 00, não 24, e já conta como o dia seguinte.
+  assert.equal(formatOrderNumber(Date.UTC(2026, 11, 13, 3, 0, 5)), '1312000005');
+  assert.equal(formatOrderNumber(Date.UTC(2026, 0, 2, 2, 59, 59)), '0101235959');
 });
