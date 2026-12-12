@@ -22,6 +22,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - PDF térmico de 80 mm para pedido aprovado ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), com link assinado por HMAC (`SESSION_SECRET`) válido por 7 dias e sem tabela no D1. Cancelar o pedido invalida o PDF.
 - Cardápio 100% alimentado pelo cadastro: sem catálogo fixo no código e sem ilustrações geradas; produto sem foto mostra o ícone e a cor da categoria. A rota `/api/admin/seed` foi removida. As colunas `products.art` e `categories.shape` são legadas (gravadas como `{}`/`NULL`, mantidas por compatibilidade de backup).
 - Link de aprovação na mensagem do pedido: `/pages/admin?aprovar=<id>`; o painel aprova depois do login (retirada) ou abre o pedido pedindo o frete (entrega).
+- Cache: estáticos não passam pelo Worker (`run_worker_first` com exclusões em `wrangler.toml`); `/api/menu` público fica 60 s no cache de borda por POP e é invalidado (só no POP atual) a cada alteração administrativa de catálogo, lojas ou backup. Em outros POPs a mudança pode levar até 60 s para aparecer.
 - Tamanhos de produto (`product_variants`, migration 0011): `/api/menu` expõe `tamanhos`; com tamanhos, `products.price_cents` guarda o menor preço. A sacola usa a chave `produto|tamanho`.
 
 ## Produção — última verificação em 2026-12-12

@@ -1463,6 +1463,88 @@ test('public media requests read the matching object from R2', async () => {
   assert.equal(await response.text(), 'image-bytes');
 });
 
+test('public menu uses Cloudflare edge cache with origin-safe CORS and invalidates on admin changes', async () => {
+  const originalCaches = globalThis.caches;
+  const cachedResponses = new Map();
+  const pendingWrites = [];
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        return cachedResponses.get(req.url)?.clone() || null;
+      },
+      async put(req, res) {
+        cachedResponses.set(req.url, res.clone());
+      },
+      async delete(req) {
+        return cachedResponses.delete(req.url);
+      },
+    },
+  };
+
+  try {
+    const db = new MockDatabase();
+    const productId = '00000000-0000-4000-8000-000000000011';
+    db.products.push({
+      id: productId,
+      category_id: 'cat-1',
+      name: 'Bolo de Cenoura',
+      description: 'Cobertura',
+      tags: '[]',
+      price_cents: 4500,
+      image_key: null,
+      available: 1,
+    });
+    let menuDbReads = 0;
+    const originalPrepare = db.prepare.bind(db);
+    db.prepare = (query) => {
+      if (query.includes('FROM categories') || query.includes('FROM products ORDER BY')) {
+        menuDbReads += 1;
+      }
+      return originalPrepare(query);
+    };
+
+    const env = createEnv({ DB: db });
+    const ctx = { waitUntil(promise) { pendingWrites.push(promise); } };
+    const first = await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env, ctx);
+    await Promise.all(pendingWrites.splice(0));
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('Cache-Control'), 'public, max-age=0, s-maxage=60');
+    assert.equal(menuDbReads, 2);
+
+    const second = await worker.fetch(new Request('https://api.example.workers.dev/api/menu', {
+      headers: { Origin: origin },
+    }), env, ctx);
+    assert.equal(second.status, 200);
+    assert.equal(second.headers.get('Access-Control-Allow-Origin'), origin);
+    assert.equal(menuDbReads, 2);
+    assert.equal((await second.json()).products[0].disponivel, true);
+
+    const token = await login(env);
+    const adminRead = await worker.fetch(new Request('https://api.example.workers.dev/api/menu', {
+      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+    }), env, ctx);
+    assert.equal(adminRead.status, 200);
+    assert.equal(adminRead.headers.get('Cache-Control'), 'no-store');
+    assert.equal(menuDbReads, 4);
+
+    const toggle = await worker.fetch(new Request(`https://api.example.workers.dev/api/admin/products/${productId}/availability`, {
+      method: 'PATCH',
+      headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ available: false }),
+    }), env, ctx);
+    assert.equal(toggle.status, 200);
+    assert.equal(cachedResponses.size, 0);
+
+    const afterMutation = await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env, ctx);
+    await Promise.all(pendingWrites.splice(0));
+    assert.equal(menuDbReads, 6);
+    assert.equal((await afterMutation.json()).products[0].disponivel, false);
+  } finally {
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
 test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet credit', async () => {
   const { createOrderReceiptPdf, RECEIPT_LOGO } = await import('../cloudflare/order-receipt.mjs');
   const hex = (text) => [...text].map((character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();

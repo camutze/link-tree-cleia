@@ -23,7 +23,8 @@ Pedidos diretos da Cleia, com a causa já investigada. Itens de **cardápio/chec
 - [x] Campo WhatsApp aceita só números, no máximo DDD + 9 dígitos, e formata enquanto digita: `(41) 99999-9999` (`formatPhoneInput` em [script/cardapio.js](./script/cardapio.js)).
 - [x] Mensagem do pedido termina com “✅ *Vendedor, clique para aprovar:*” e o link na linha de baixo.
 - [x] PDF da impressora com a logo La Bolaria em arte ASCII (Courier, `RECEIPT_LOGO` em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), WhatsApp formatado e “camutze dev” discreto no fim.
-- [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica.
+- [x] Menos uso da Cloudflare: arquivos estáticos (`/css`, `/script`, `/src`, `/pages`, `/linktree`, ícones) servidos sem passar pelo Worker (`run_worker_first` em [wrangler.toml](./wrangler.toml)); `GET /api/menu` público fica 60 s no cache de borda (`menuResponse` em [cloudflare/catalog.mjs](./cloudflare/catalog.mjs)), invalidado ao alterar catálogo, lojas ou restaurar backup. O painel (com `Authorization`) sempre lê direto do D1.
+- [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica. Depois de publicar, conferir que `/pages/admin`, `/pages/cardapio`, `/linktree` e `/<slug>` abrem e que `/api/menu` responde com `Cache-Control: public, max-age=0, s-maxage=60`.
 
 ### Checkout e cardápio (bugs)
 
