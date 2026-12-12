@@ -17,6 +17,8 @@ import {
   brasiliaToday,
   normalizeScheduleConfig,
   requiredLeadHours,
+  scheduledLabel,
+  validateScheduleChoice,
 } from './schedule.mjs';
 
 const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
@@ -264,7 +266,7 @@ export async function handleCreateOrder(request, env, origin, url) {
   const itemError = validateOrderItems(body.items);
   if (itemError) return responseJson({ error: itemError }, 400, origin);
   const unit = await env.DB.prepare(
-    'SELECT id, name, whatsapp, delivery_origin_address FROM units WHERE id = ?',
+    'SELECT id, name, whatsapp, delivery_origin_address, schedule_config FROM units WHERE id = ?',
   ).bind(body.unitId).first();
   if (!unit) return responseJson({ error: 'Loja não encontrada.' }, 404, origin);
   if (!unit.whatsapp) {
@@ -275,6 +277,28 @@ export async function handleCreateOrder(request, env, origin, url) {
   if (catalog.error) return responseJson({ error: catalog.error }, 409, origin);
   if (catalog.hasMadeToOrder && body.agendamento == null) {
     return responseJson({ error: 'Este pedido tem item sob encomenda: escolha uma data.' }, 400, origin);
+  }
+  // Pedido agendado (encomenda): data e faixa validadas aqui; a vaga é garantida no INSERT.
+  let schedule = null;
+  if (body.agendamento != null) {
+    const choice = body.agendamento;
+    if (typeof choice !== 'object' || Array.isArray(choice)
+      || typeof choice.data !== 'string' || typeof choice.faixa !== 'string') {
+      return responseJson({ error: 'Escolha a data e a faixa de horário do agendamento.' }, 400, origin);
+    }
+    if (!customerPhone) return responseJson({ error: 'Informe o WhatsApp para agendar.' }, 400, origin);
+    const config = normalizeScheduleConfig(unit.schedule_config);
+    const checked = validateScheduleChoice(config, {
+      date: choice.data,
+      slotId: choice.faixa,
+      leadHours: requiredLeadHours(config, catalog.leadTimes),
+    });
+    if (checked.error) return responseJson({ error: checked.error }, checked.status, origin);
+    schedule = {
+      date: choice.data,
+      slot: checked.slot,
+      label: scheduledLabel(config, choice.data, choice.faixa),
+    };
   }
   let deliveryAddress = '';
   let routeUrl = '';
@@ -315,12 +339,16 @@ export async function handleCreateOrder(request, env, origin, url) {
     number: formatOrderNumber(createdAt),
     unitName: unit.name,
     whatsapp: unit.whatsapp,
+    scheduledDate: schedule?.date ?? null,
+    scheduledSlot: schedule?.slot.id ?? null,
+    scheduledLabel: schedule?.label ?? '',
   };
   await env.DB.prepare(
     `INSERT INTO orders (
       id, unit_id, customer_name, customer_phone, items, notes, fulfillment,
-      delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?)`,
+      delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at,
+      scheduled_date, scheduled_slot
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?)`,
   ).bind(
     order.id,
     order.unitId,
@@ -333,6 +361,8 @@ export async function handleCreateOrder(request, env, origin, url) {
     order.subtotalCents,
     order.createdAt,
     order.createdAt,
+    order.scheduledDate,
+    order.scheduledSlot,
   ).run();
   return responseJson(order, 201, origin);
 }

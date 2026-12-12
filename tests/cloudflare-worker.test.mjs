@@ -183,6 +183,8 @@ class MockDatabase {
             payment_status: 'pending',
             created_at: values[9],
             status_updated_at: values[10],
+            scheduled_date: values[11] ?? null,
+            scheduled_slot: values[12] ?? null,
           });
           return { meta: { changes: 1 } };
         }
@@ -2031,4 +2033,47 @@ test('T07: public agenda lists days with remaining slots and applies made-to-ord
   assert.deepEqual(await (await get('/api/units/store-off/agenda')).json(), { days: [] });
   assert.equal((await get('/api/units/nao-existe/agenda')).status, 404);
   assert.equal((await get('/api/units/store-1/agenda?itens=a%20b')).status, 400);
+});
+
+test('T08: scheduled orders need a phone and a valid date and slot', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  env.DB.units.push(
+    { id: 'store-1', name: 'Loja', whatsapp: '5541999991234', schedule_config: SCHEDULE_ON },
+    { id: 'store-off', name: 'Desligada', whatsapp: '5541999991234' },
+  );
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 },
+    { id: 'cake-2', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 72 },
+  );
+  const today = brasiliaToday().date;
+  const in5 = addDays(today, 5);
+  const items = [{ productId: 'cake-1', quantity: 1 }];
+  const phone = '41999991234';
+  const error = async (body) => {
+    const response = await postOrder(env, body);
+    return [response.status, (await response.json()).error];
+  };
+
+  assert.deepEqual(await error({ items, customerPhone: phone, agendamento: 'amanhã' }), [400, 'Escolha a data e a faixa de horário do agendamento.']);
+  assert.deepEqual(await error({ items, agendamento: { data: in5, faixa: '09-12' } }), [400, 'Informe o WhatsApp para agendar.']);
+  assert.match((await error({ items, customerPhone: phone, agendamento: { data: in5, faixa: '10-11' } }))[1], /faixa de horário válida/);
+  assert.match((await error({ items, customerPhone: phone, agendamento: { data: addDays(today, 31), faixa: '09-12' } }))[1], /próximos 30 dias/);
+  assert.match((await error({ items, customerPhone: phone, unitId: 'store-off', agendamento: { data: in5, faixa: '09-12' } }))[1], /não está aceitando/);
+  // Item sob encomenda com 72 h não aceita amanhã.
+  const withItem = [...items, { productId: 'cake-2', quantity: 1 }];
+  assert.match((await error({ items: withItem, customerPhone: phone, agendamento: { data: addDays(today, 1), faixa: '15-18' } }))[1], /72 h de antecedência/);
+  assert.equal(env.DB.orders.length, 0);
+
+  const created = await postOrder(env, { items: withItem, customerPhone: phone, agendamento: { data: in5, faixa: '09-12' } });
+  assert.equal(created.status, 201);
+  const order = await created.json();
+  assert.equal(order.scheduledDate, in5);
+  assert.equal(order.scheduledSlot, '09-12');
+  assert.match(order.scheduledLabel, /^(dom|seg|ter|qua|qui|sex|sáb) \d{2}\/\d{2} · Manhã$/);
+  assert.deepEqual([env.DB.orders[0].scheduled_date, env.DB.orders[0].scheduled_slot], [in5, '09-12']);
+
+  // Pedido comum continua sem agendamento.
+  const plain = await (await postOrder(env, { items })).json();
+  assert.deepEqual([plain.scheduledDate, plain.scheduledSlot, plain.scheduledLabel], [null, null, '']);
 });
