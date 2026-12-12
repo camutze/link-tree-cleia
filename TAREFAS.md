@@ -21,7 +21,7 @@ Pedidos diretos da Cleia que ainda dependem de uma resposta dela.
 ### A confirmar com a Cleia antes de codar
 
 - [ ] **“Colocar o fechamento”.** Não está claro: pode ser (a) horário de funcionamento/fechamento da loja, mostrando “Fechado” no cardápio fora do horário, ou (b) fechamento do dia/caixa no painel (resumo dos pedidos aprovados do dia). Perguntar antes de implementar; se for (a), provavelmente precisa de migration (horários por loja).
-- [ ] **Botão de pedido agendado + Google Agenda.** É a etapa 3 abaixo (encomendas agendadas): no checkout, um botão “Agendar” com data/horário; na aprovação, criar evento no Google Agenda da conta vinculada. Começar pelas decisões da etapa 3.1.
+- [ ] **Botão de pedido agendado + Google Agenda.** É a etapa 2 abaixo (encomendas agendadas): no checkout, um botão “Agendar” com data/horário; na aprovação, criar evento no Google Agenda da conta vinculada. Começar pelas decisões da etapa 2.1.
 
 ## 1. Validação com a loja (P, quase sem código)
 
@@ -34,12 +34,7 @@ Depende da loja; não bloqueia as outras etapas.
 - [ ] Cadastrar os extras do cardápio impresso (café, copo, sacola, vela) quando a loja passar os preços.
 - [ ] (Opcional) Apagar no R2 as 2 fotos órfãs de produtos de teste já excluídos.
 
-## 2. Dívida técnica (M, sem mudança de comportamento)
-
-- [ ] Dividir [script/admin.js](./script/admin.js) (~1.200 linhas) por tela: pedidos, lojas, catálogo, backup. Hoje os testes carregam o arquivo inteiro num `vm` ([tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs)); ajuste o carregador de testes junto.
-- [ ] Migration de limpeza (backup antes): remover as tabelas legadas da 0007 (`admin_credentials`, `admin_recovery_tokens`) e as colunas `products.art`, `categories.shape`, `products.ifood_url`. O formato do backup ([cloudflare/backup.mjs](./cloudflare/backup.mjs)) vira versão 2 e continua aceitando a versão 1.
-
-## 3. Encomendas agendadas (G; começar pelas decisões)
+## 2. Encomendas agendadas (G; começar pelas decisões)
 
 1. [ ] (Pedido pela Cleia em 12/12/2026: botão de pedido agendado vinculado ao Google Agenda.) Decidir com a Cleia: quais produtos são “sob encomenda” (flag por produto ou por categoria); antecedência mínima; horários de retirada/entrega; limite por dia; dias bloqueados. O telefone passa a ser obrigatório nesse fluxo.
 2. [ ] Migration + API: data/horário no pedido, flag no produto, validações no Worker ([cloudflare/orders.mjs](./cloudflare/orders.mjs)) e no backup.
@@ -47,14 +42,15 @@ Depende da loja; não bloqueia as outras etapas.
 4. [ ] Painel: filtro por data, visão “próximas encomendas” e data no PDF.
 5. [ ] Google Agenda: OAuth separado (authorization code, escopo `calendar.events`, `GOOGLE_CLIENT_SECRET` como secret, refresh token criptografado no D1, restrito ao `sub` vinculado). Criar o evento só na aprovação; remover no cancelamento; falha da API não desfaz a aprovação (gravar `calendar_sync_error`).
 
-## 4. Domínio próprio (bloqueada até a compra)
+## 3. Domínio próprio (bloqueada até a compra)
 
-- [ ] Depois da compra: zona e Custom Domain na Cloudflare, `ALLOWED_ORIGINS` no `wrangler.toml`, origem autorizada no OAuth do Google (e redirect da etapa 3.5), testar `/`, `/<slug>`, `/pages/admin`, `/api/menu`. Manter `cleia.camutze.com` funcionando na transição.
+- [ ] Depois da compra: zona e Custom Domain na Cloudflare, `ALLOWED_ORIGINS` no `wrangler.toml`, origem autorizada no OAuth do Google (e redirect da etapa 2.5), testar `/`, `/<slug>`, `/pages/admin`, `/api/menu`. Manter `cleia.camutze.com` funcionando na transição.
 
 ## Concluído
 
 Conferido em produção, do mais recente para o mais antigo.
 
+- [x] **12/12/2026 — Manutenção do código (publicado).** `script/admin.js` dividido em `script/admin/` (core, catalog, units, orders, backup, main); migration 0012 removeu `products.art`, `products.ifood_url`, `categories.shape` e as tabelas `admin_credentials`/`admin_recovery_tokens`; backup versão 2 (importa a 1). Backup do D1 antes: `~/backups-la-bolaria/d1-antes-0012-2026-12-12.sql`.
 - [x] **12/12/2026 — Pedidos da loja, painel e cache (publicado).**
   - Cardápio: WhatsApp com máscara `(41) 99999-9999`; sacola rola inteira (Nome/WhatsApp não somem com Entrega); endereço numa caixa só; tamanho selecionado legível no hover.
   - Mensagem do pedido termina com “✅ *Vendedor, clique para aprovar:*” e o link.

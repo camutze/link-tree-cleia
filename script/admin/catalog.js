@@ -1,0 +1,316 @@
+// Painel · catálogo: produtos, tamanhos, categorias, disponibilidade e fotos.
+function categoryName(id) {
+  return adminState.categories.find((category) => category.id === id)?.nome || 'Categoria removida';
+}
+
+function renderProductList() {
+  const list = admin$('#product-list');
+  if (!adminState.products.length) {
+    list.innerHTML = '<p class="py-6 text-center text-sm text-bolaria-forest/60">Nenhum produto cadastrado.</p>';
+    return;
+  }
+  list.innerHTML = adminState.products.map((product) => `
+    <article data-product-row="${escapeAdminHtml(product.id)}" class="flex items-center gap-3 py-3">
+      <div class="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-bolaria-sageLight">
+        ${product.imagem ? `<img src="${escapeAdminHtml(product.imagem)}" alt="" class="h-full w-full object-cover" loading="lazy" />` : ''}
+      </div>
+      <div class="min-w-0 flex-1">
+        <p class="truncate font-semibold">${escapeAdminHtml(product.nome)}</p>
+        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${productPriceSummary(product)}<span data-product-availability> · ${product.disponivel ? 'Disponível' : 'Indisponível'}</span></p>
+      </div>
+      <div class="flex w-full items-center justify-end gap-1 sm:w-auto">
+        <button type="button" data-edit-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">Editar</button>
+        <button type="button" role="switch" data-toggle-availability="${escapeAdminHtml(product.id)}" aria-checked="${Boolean(product.disponivel)}" aria-label="${escapeAdminHtml(product.nome)}: ${product.disponivel ? 'disponível' : 'indisponível'}" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors motion-reduce:transition-none ${product.disponivel ? 'bg-bolaria-olive' : 'bg-gray-300'} disabled:opacity-60"><span aria-hidden="true" data-switch-thumb class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none ${product.disponivel ? 'translate-x-5' : 'translate-x-0'}"></span></button>
+        <button type="button" data-delete-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Excluir</button>
+      </div>
+    </article>
+  `).join('');
+}
+
+function productPriceSummary(product) {
+  const sizes = product.tamanhos || [];
+  if (sizes.length) {
+    const lowest = Math.min(...sizes.map((size) => size.preco));
+    return `${sizes.length} ${sizes.length === 1 ? 'tamanho' : 'tamanhos'} · a partir de ${formatAdminPrice(lowest)}`;
+  }
+  return product.preco == null ? 'Sem preço' : formatAdminPrice(product.preco);
+}
+
+/* ---------- Tamanhos do produto ---------- */
+
+/** Valida as linhas de tamanho do formulário e devolve o formato da API. */
+function collectProductSizes(rows) {
+  const filled = rows.filter((row) => row.nome.trim() || String(row.preco).trim());
+  if (filled.length > MAX_PRODUCT_SIZES) throw new Error(`Cadastre no máximo ${MAX_PRODUCT_SIZES} tamanhos.`);
+  const names = new Set();
+  return filled.map((row) => {
+    const nome = row.nome.trim();
+    if (!nome || nome.length > 40) throw new Error('Dê um nome com até 40 caracteres para cada tamanho.');
+    if (names.has(nome.toLowerCase())) throw new Error(`O tamanho "${nome}" está repetido.`);
+    names.add(nome.toLowerCase());
+    const raw = String(row.preco).trim();
+    const preco = Number(raw);
+    if (raw === '' || !Number.isFinite(preco) || preco < 0 || preco > 100000
+      || Math.abs(preco * 100 - Math.round(preco * 100)) > 1e-6) {
+      throw new Error(`Informe o preço do tamanho "${nome}" entre R$ 0,00 e R$ 100.000,00.`);
+    }
+    return { ...(row.id ? { id: row.id } : {}), nome, preco, disponivel: row.disponivel !== false };
+  });
+}
+
+function sizeRowHtml(size = {}) {
+  return `
+    <div data-size-row data-size-id="${escapeAdminHtml(size.id || '')}" class="flex flex-wrap items-center gap-2 rounded-xl bg-bolaria-sageLight/50 p-2">
+      <input data-size-name aria-label="Nome do tamanho" maxlength="40" placeholder="Ex.: Médio" value="${escapeAdminHtml(size.nome || '')}" class="min-w-0 flex-1 rounded-lg border border-bolaria-sage/40 px-2.5 py-2 text-sm" />
+      <input data-size-price aria-label="Preço do tamanho em reais" type="number" min="0" max="100000" step="0.01" placeholder="R$" value="${size.preco ?? ''}" class="w-24 rounded-lg border border-bolaria-sage/40 px-2.5 py-2 text-sm" />
+      <label class="flex items-center gap-1 text-xs font-semibold"><input data-size-available type="checkbox" ${size.disponivel === false ? '' : 'checked'} class="h-4 w-4 accent-bolaria-olive" /> Disponível</label>
+      <button type="button" data-remove-size class="rounded-full px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50" aria-label="Remover tamanho">Remover</button>
+    </div>`;
+}
+
+function readSizeRows() {
+  return [...admin$('#size-rows').querySelectorAll('[data-size-row]')].map((row) => ({
+    id: row.dataset.sizeId || '',
+    nome: row.querySelector('[data-size-name]').value,
+    preco: row.querySelector('[data-size-price]').value,
+    disponivel: row.querySelector('[data-size-available]').checked,
+  }));
+}
+
+function updatePriceFieldForSizes() {
+  const hasSizes = admin$('#size-rows').querySelector('[data-size-row]') !== null;
+  const price = admin$('#product-form').elements.namedItem('preco');
+  price.required = !hasSizes;
+  price.disabled = hasSizes;
+  admin$('#add-default-sizes').classList.toggle('hidden', hasSizes);
+}
+
+function renderSizeRows(sizes = []) {
+  admin$('#size-rows').innerHTML = sizes.map(sizeRowHtml).join('');
+  updatePriceFieldForSizes();
+}
+
+function addSizeRows(sizes) {
+  const container = admin$('#size-rows');
+  if (container.querySelectorAll('[data-size-row]').length + sizes.length > MAX_PRODUCT_SIZES) {
+    throw new Error(`Cadastre no máximo ${MAX_PRODUCT_SIZES} tamanhos.`);
+  }
+  container.insertAdjacentHTML('beforeend', sizes.map(sizeRowHtml).join(''));
+  updatePriceFieldForSizes();
+  container.querySelector('[data-size-row]:last-child [data-size-name]')?.focus();
+}
+
+function renderCategoryOptions(selectedId = '') {
+  const select = admin$('#product-form').elements.namedItem('categoria');
+  select.innerHTML = '<option value="" disabled selected>Selecione ou cadastre uma categoria</option>' + adminState.categories
+    .map((category) => `<option value="${escapeAdminHtml(category.id)}">${escapeAdminHtml(category.nome)}</option>`)
+    .join('');
+  if (selectedId) select.value = selectedId;
+}
+
+function renderCategoryList() {
+  const list = admin$('#category-list');
+  list.innerHTML = adminState.categories.map((category) => `
+    <div class="flex items-center justify-between gap-2 rounded-xl bg-bolaria-cream px-3 py-2">
+      <span class="flex min-w-0 items-center gap-2 text-sm font-medium">
+        <span class="h-3 w-3 shrink-0 rounded-full" style="background:${escapeAdminHtml(category.cor)}"></span>
+        <span class="truncate">${escapeAdminHtml(category.nome)}</span>
+      </span>
+      <button type="button" data-delete-category="${escapeAdminHtml(category.id)}" class="shrink-0 rounded-full px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">Excluir</button>
+    </div>
+  `).join('');
+  admin$('#category-form').querySelector('button[type="submit"]').disabled = adminState.categories.length >= 30;
+  admin$('#category-form').querySelector('button[type="submit"]').classList.toggle('opacity-50', adminState.categories.length >= 30);
+}
+
+function applyMenu(menu) {
+  adminState.categories = menu.categories;
+  adminState.products = menu.products;
+  adminState.units = menu.units || [];
+  renderCategoryOptions();
+  renderCategoryList();
+  renderProductList();
+  renderUnitList();
+  admin$('#empty-catalog').classList.toggle('hidden', adminState.products.length > 0);
+}
+
+async function refreshMenu() {
+  const [menu, settings] = await Promise.all([
+    adminRequest('/api/menu'),
+    adminRequest('/api/admin/units'),
+  ]);
+  const settingsById = new Map((settings.units || []).map((unit) => [unit.id, unit]));
+  menu.units = (menu.units || []).map((unit) => {
+    const delivery = settingsById.get(unit.id) || {};
+    return {
+      ...unit,
+      deliveryOriginAddress: delivery.delivery_origin_address || '',
+    };
+  });
+  applyMenu(menu);
+}
+
+function resetProductForm() {
+  const form = admin$('#product-form');
+  form.reset();
+  adminState.editingProductId = '';
+  adminState.imageKey = '';
+  adminState.imageUrl = '';
+  admin$('#product-form-title').textContent = 'Novo produto';
+  admin$('#cancel-product-edit').classList.add('hidden');
+  admin$('#image-preview').classList.add('hidden');
+  admin$('#image-preview img').removeAttribute('src');
+  renderSizeRows();
+  admin$('#new-product').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function editProduct(product) {
+  const form = admin$('#product-form');
+  adminState.editingProductId = product.id;
+  adminState.imageKey = product.imageKey || '';
+  adminState.imageUrl = product.imagem || '';
+  renderCategoryOptions(product.categoria);
+  form.elements.namedItem('nome').value = product.nome;
+  form.elements.namedItem('descricao').value = product.descricao || '';
+  form.elements.namedItem('preco').value = product.preco ?? '';
+  form.elements.namedItem('tags').value = (product.tags || []).join(', ');
+  form.elements.namedItem('disponivel').checked = product.disponivel !== false;
+  form.elements.namedItem('image').value = '';
+  renderSizeRows(product.tamanhos || []);
+  admin$('#product-form-title').textContent = 'Editar produto';
+  admin$('#cancel-product-edit').classList.remove('hidden');
+  admin$('#image-preview').classList.toggle('hidden', !adminState.imageUrl);
+  if (adminState.imageUrl) admin$('#image-preview img').src = adminState.imageUrl;
+  form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function updateProductAvailabilityControls(product, button) {
+  const available = product.disponivel === true;
+  button.setAttribute('aria-checked', String(available));
+  button.setAttribute(
+    'aria-label',
+    `${product.nome}: ${available ? 'disponível' : 'indisponível'}`,
+  );
+  button.classList?.toggle('bg-bolaria-olive', available);
+  button.classList?.toggle('bg-gray-300', !available);
+  const thumb = button.querySelector?.('[data-switch-thumb]');
+  thumb?.classList?.toggle('translate-x-5', available);
+  thumb?.classList?.toggle('translate-x-0', !available);
+  const status = button.closest('[data-product-row]')?.querySelector('[data-product-availability]');
+  if (status) status.textContent = ` · ${available ? 'Disponível' : 'Indisponível'}`;
+  if (adminState.editingProductId === product.id) {
+    admin$('#product-form').elements.namedItem('disponivel').checked = available;
+  }
+}
+
+async function toggleProductAvailability(product, button) {
+  const previousAvailability = product.disponivel === true;
+  const available = !previousAvailability;
+  product.disponivel = available;
+  button.disabled = true;
+  updateProductAvailabilityControls(product, button);
+  try {
+    await adminRequest(`/api/admin/products/${encodeURIComponent(product.id)}/availability`, {
+      method: 'PATCH',
+      body: JSON.stringify({ available }),
+    });
+  } catch (error) {
+    product.disponivel = previousAvailability;
+    updateProductAvailabilityControls(product, button);
+    throw error;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function convertImageToWebP(file) {
+  if (file.size > MAX_IMAGE_BYTES) throw new Error('A foto original deve ter até 5 MB.');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Envie uma imagem JPG, PNG ou WebP.');
+  }
+  if (file.type === 'image/webp') return file;
+
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('Não foi possível abrir esta imagem para conversão.');
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Este navegador não permite converter imagens.');
+    context.drawImage(bitmap, 0, 0);
+    const webp = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+    if (!webp || webp.type !== 'image/webp') throw new Error('Este navegador não conseguiu converter a imagem para WebP.');
+    if (webp.size > MAX_IMAGE_BYTES) throw new Error('A imagem convertida excede o limite de 5 MB.');
+    const name = file.name.replace(/\.[^.]+$/, '') || 'produto';
+    return new File([webp], `${name}.webp`, { type: 'image/webp', lastModified: Date.now() });
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function saveProduct(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const tamanhos = collectProductSizes(readSizeRows());
+  const rawPrice = adminFormValue(form, 'preco').trim();
+  const parsedPrice = tamanhos.length ? Math.min(...tamanhos.map((size) => size.preco)) : Number(rawPrice);
+  if (!tamanhos.length && (rawPrice === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 100000)) {
+    throw new Error('Informe o preço do produto entre R$ 0,00 e R$ 100.000,00.');
+  }
+
+  const selectedImage = form.elements.namedItem('image').files[0];
+  if (selectedImage) {
+    const imageFile = await convertImageToWebP(selectedImage);
+    const upload = new FormData();
+    upload.set('image', imageFile, imageFile.name);
+    const result = await adminRequest('/api/admin/upload', { method: 'POST', body: upload });
+    adminState.imageKey = result.imageKey;
+    adminState.imageUrl = result.imageUrl;
+  }
+
+  const product = {
+    nome: adminFormValue(form, 'nome').trim(),
+    categoria: adminFormValue(form, 'categoria'),
+    descricao: adminFormValue(form, 'descricao').trim(),
+    preco: parsedPrice,
+    tamanhos,
+    tags: adminFormValue(form, 'tags').split(',').map((tag) => tag.trim()).filter(Boolean),
+    imageKey: adminState.imageKey,
+    disponivel: form.elements.namedItem('disponivel').checked,
+  };
+  if (adminState.editingProductId) {
+    await adminRequest(`/api/admin/products/${encodeURIComponent(adminState.editingProductId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(product),
+    });
+  } else {
+    await adminRequest('/api/admin/products', { method: 'POST', body: JSON.stringify(product) });
+  }
+  resetProductForm();
+  await refreshMenu();
+  showFeedback('Produto salvo. O cardápio público já pode exibir a alteração.');
+}
+
+async function addCategory(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  await adminRequest('/api/admin/categories', {
+    method: 'POST',
+    body: JSON.stringify({
+      nome: adminFormValue(form, 'nome').trim(),
+      icone: adminFormValue(form, 'icone').trim() || 'cake',
+      cor: adminFormValue(form, 'cor'),
+      descricao: adminFormValue(form, 'descricao').trim(),
+    }),
+  });
+  form.reset();
+  form.elements.namedItem('icone').value = 'cake';
+  form.elements.namedItem('cor').value = '#688048';
+  await refreshMenu();
+  showFeedback('Categoria adicionada.');
+}

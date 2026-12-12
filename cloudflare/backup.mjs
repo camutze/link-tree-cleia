@@ -18,8 +18,21 @@ const MAX_BACKUP_CHUNKS = Math.ceil(MAX_BACKUP_ARCHIVE_BYTES / BACKUP_CHUNK_BYTE
 
 const BACKUP_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
+// Versão 2 (desde a migration 0012) não traz `categories.shape`, `products.art` nem `products.ifood_url`.
+// Backups da versão 1 continuam aceitos: esses campos são ignorados na restauração.
+const BACKUP_VERSION = 2;
+const SUPPORTED_BACKUP_VERSIONS = new Set([1, 2]);
+const LEGACY_CATEGORY_FIELDS = ['shape'];
+const LEGACY_PRODUCT_FIELDS = ['art', 'ifood_url'];
+
+function withoutFields(row, fields) {
+  const copy = { ...row };
+  for (const field of fields) delete copy[field];
+  return copy;
+}
+
 function validBackupRows(backup) {
-  if (!backup || backup.format !== 'la-bolaria-d1-backup' || backup.version !== 1
+  if (!backup || backup.format !== 'la-bolaria-d1-backup' || !SUPPORTED_BACKUP_VERSIONS.has(backup.version)
     || !backup.tables || typeof backup.tables !== 'object') {
     return 'Formato de backup inválido ou não compatível.';
   }
@@ -76,7 +89,6 @@ function validBackupRows(backup) {
     if (!category || !validCategoryId(category.id) || categoryIds.has(category.id)
       || typeof category.name !== 'string' || !category.name.trim() || category.name.length > 80
       || typeof category.icon !== 'string' || !/^[a-z0-9-]{1,40}$/i.test(category.icon)
-      || (category.shape !== null && !['bolo', 'pote', 'piscininha', 'torta', 'broa', 'pudim'].includes(category.shape))
       || typeof category.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(category.color)
       || typeof category.description !== 'string' || category.description.length > 300
       || !Number.isSafeInteger(category.position) || category.position < 0) {
@@ -87,14 +99,12 @@ function validBackupRows(backup) {
 
   const productIds = new Set();
   for (const product of products) {
-    if (!product || typeof product.tags !== 'string' || typeof product.art !== 'string') {
+    if (!product || typeof product.tags !== 'string') {
       return 'Os dados de um ou mais produtos do backup são inválidos.';
     }
     let tags;
-    let art;
     try {
       tags = JSON.parse(product?.tags);
-      art = JSON.parse(product?.art);
     } catch {
       return 'Os dados de um ou mais produtos do backup são inválidos.';
     }
@@ -103,12 +113,10 @@ function validBackupRows(backup) {
       || typeof product.name !== 'string' || !product.name.trim() || product.name.length > 120
       || typeof product.description !== 'string' || product.description.length > 500
       || !Array.isArray(tags) || tags.length > 10 || tags.some((tag) => typeof tag !== 'string' || tag.length > 40)
-      || !art || typeof art !== 'object' || Array.isArray(art)
       || (product.price_cents !== null && (!Number.isSafeInteger(product.price_cents)
         || product.price_cents < 0 || product.price_cents > 10000000))
       || (product.image_key !== null && product.image_key !== ''
         && !/^products\/[a-f0-9-]+\.(jpg|png|webp)$/.test(product.image_key))
-      || typeof product.ifood_url !== 'string' || product.ifood_url.length > 500
       || ![0, 1].includes(product.available)
       || !Number.isSafeInteger(product.position) || product.position < 0) {
       return 'Um ou mais produtos do backup são inválidos.';
@@ -230,10 +238,10 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
       'INSERT INTO units (id, name, whatsapp, position, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, slug, custom_links, delivery_origin_address) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.whatsapp\'), json_extract(value, \'$.position\'), json_extract(value, \'$.location_url\'), json_extract(value, \'$.instagram_url\'), json_extract(value, \'$.delivery99_url\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.yooga_url\'), json_extract(value, \'$.facebook_url\'), json_extract(value, \'$.slug\'), COALESCE(json_extract(value, \'$.custom_links\'), \'[]\'), COALESCE(json_extract(value, \'$.delivery_origin_address\'), \'\') FROM json_each(?)',
     ).bind(JSON.stringify(units)),
     env.DB.prepare(
-      'INSERT INTO categories (id, name, icon, shape, color, description, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.icon\'), json_extract(value, \'$.shape\'), json_extract(value, \'$.color\'), json_extract(value, \'$.description\'), json_extract(value, \'$.position\') FROM json_each(?)',
+      'INSERT INTO categories (id, name, icon, color, description, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.icon\'), json_extract(value, \'$.color\'), json_extract(value, \'$.description\'), json_extract(value, \'$.position\') FROM json_each(?)',
     ).bind(JSON.stringify(categories)),
     env.DB.prepare(
-      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\'), json_extract(value, \'$.art\') FROM json_each(?)',
+      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, available, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\') FROM json_each(?)',
     ).bind(JSON.stringify(restoredProducts)),
     env.DB.prepare(
       'INSERT INTO product_variants (id, product_id, name, price_cents, available, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.product_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\') FROM json_each(?)',
@@ -406,12 +414,12 @@ export async function handleBackupAdmin(request, env, url, origin) {
     ]);
     const backup = {
       format: 'la-bolaria-d1-backup',
-      version: 1,
+      version: BACKUP_VERSION,
       exportedAt: new Date().toISOString(),
       tables: {
         units: units.results || [],
-        categories: categories.results || [],
-        products: products.results || [],
+        categories: (categories.results || []).map((row) => withoutFields(row, LEGACY_CATEGORY_FIELDS)),
+        products: (products.results || []).map((row) => withoutFields(row, LEGACY_PRODUCT_FIELDS)),
         admin_settings: settings.results || [],
         orders: orders.results || [],
         product_variants: variants.results || [],

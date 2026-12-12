@@ -27,7 +27,7 @@ Configure `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` em `[vars]` no `wrangler.tom
 
 ## Banco, fotos e backups
 
-D1 contém catálogo, lojas, configurações e pedidos; R2 guarda fotos. As migrations 0001–0011 estão aplicadas no banco remoto (0011: tamanhos de produto). A 0007 é legado e suas tabelas devem permanecer.
+D1 contém catálogo, lojas, configurações e pedidos; R2 guarda fotos. As migrations 0001–0012 estão aplicadas no banco remoto (0011: tamanhos de produto; 0012: remoção das colunas e tabelas legadas).
 
 O painel converte fotos JPG/PNG/WebP de até 5 MB para WebP antes do envio; o Worker armazena somente WebP. O ZIP de backup inclui `backup.json` e imagens, com limite de 150 MB (JSON até 20 MB). Importar substitui os dados cobertos e restaura fotos; ZIPs são enviados em partes de 25 MB, removidas ao concluir/cancelar ou após 24 horas. Backups incluem dados pessoais de pedidos; mantenha-os protegidos. JSONs antigos sem imagens continuam aceitos.
 

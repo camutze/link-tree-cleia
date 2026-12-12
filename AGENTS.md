@@ -20,7 +20,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - Fluxo público de pedidos com endereço livre, origem manual por loja, subtotal recalculado no Worker, pedido pendente e link de rota gratuito; migration 0009 aplicada e Worker publicado.
 - Painel de pedidos pendentes/histórico, decisões humanas e mensagem de aprovação manual; migration 0010 aplicada e funcionalidade publicada.
 - PDF térmico de 80 mm para pedido aprovado ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), com link assinado por HMAC (`SESSION_SECRET`) válido por 7 dias e sem tabela no D1. Cancelar o pedido invalida o PDF.
-- Cardápio 100% alimentado pelo cadastro: sem catálogo fixo no código e sem ilustrações geradas; produto sem foto mostra o ícone e a cor da categoria. A rota `/api/admin/seed` foi removida. As colunas `products.art` e `categories.shape` são legadas (gravadas como `{}`/`NULL`, mantidas por compatibilidade de backup).
+- Cardápio 100% alimentado pelo cadastro: sem catálogo fixo no código e sem ilustrações geradas; produto sem foto mostra o ícone e a cor da categoria. A rota `/api/admin/seed` foi removida. A migration 0012 apagou `products.art`, `products.ifood_url`, `categories.shape` e as tabelas do login por senha (0007); o backup passou para a versão 2 e ainda importa a versão 1. `units.ifood_url` continua (botão iFood da loja).
 - Link de aprovação na mensagem do pedido: `/pages/admin?aprovar=<id>`; o painel aprova depois do login (retirada) ou abre o pedido pedindo o frete (entrega).
 - Cache: estáticos não passam pelo Worker (`run_worker_first` com exclusões em `wrangler.toml`); `/api/menu` público fica 60 s no cache de borda por POP e é invalidado (só no POP atual) a cada alteração administrativa de catálogo, lojas ou backup. Em outros POPs a mudança pode levar até 60 s para aparecer.
 - Tamanhos de produto (`product_variants`, migration 0011): `/api/menu` expõe `tamanhos`; com tamanhos, `products.price_cents` guarda o menor preço. A sacola usa a chave `produto|tamanho`.
@@ -28,7 +28,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 ## Produção — última verificação em 2026-12-12
 
 - Worker `link-tree-cleia`; `https://cleia.camutze.com`; D1 e R2 `la-bolaria-cardapio` (IDs e bindings em [wrangler.toml](./wrangler.toml)).
-- Migrations 0001–0011 estão aplicadas; o fluxo público e o painel administrativo de pedidos estão publicados. Não as reaplique. Migration 0007 é legado; mantenha suas tabelas.
+- Migrations 0001–0012 estão aplicadas; o fluxo público e o painel administrativo de pedidos estão publicados. Não as reaplique.
 - A conta Google administradora está vinculada; variáveis `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` estão no `[vars]` de `wrangler.toml`; `SESSION_SECRET` é secret e continua necessário.
 - Não crie lojas de teste em produção. Crie lojas pelo painel somente quando solicitado.
 
@@ -53,7 +53,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - [pages/stores.html](./pages/stores.html), [script/stores.js](./script/stores.js) — raiz e seletor.
 - [linktree.html](./linktree.html), [script/links.js](./script/links.js) — Linktree (abre o cardápio com `?unidade=<id da loja>`, não o slug).
 - [pages/cardapio.html](./pages/cardapio.html), [script/cardapio.js](./script/cardapio.js) — catálogo e checkout.
-- [pages/admin.html](./pages/admin.html), [script/admin.js](./script/admin.js) — painel.
+- [pages/admin.html](./pages/admin.html) e [script/admin/](./script/admin/) — painel, um script por tela, carregados nesta ordem: `core` (estado, API, utilidades), `catalog`, `units`, `orders`, `backup`, `main` (login, listeners). São scripts comuns que compartilham o escopo global; os testes os carregam na mesma ordem com `loadAdminScripts`.
 - [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs), [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs) — testes.
 
 ## Tarefas

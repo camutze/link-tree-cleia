@@ -890,6 +890,12 @@ test('admin can export and replace validated database backups', async () => {
   const exportedFiles = unzipSync(new Uint8Array(await exported.arrayBuffer()));
   const exportedBackup = JSON.parse(strFromU8(exportedFiles['backup.json']));
   assert.equal(exportedBackup.format, 'la-bolaria-d1-backup');
+  // Versão 2: sem as colunas removidas na migration 0012, mesmo que o banco ainda as tenha.
+  assert.equal(exportedBackup.version, 2);
+  assert.equal('shape' in exportedBackup.tables.categories[0], false);
+  assert.equal('art' in exportedBackup.tables.products[0], false);
+  assert.equal('ifood_url' in exportedBackup.tables.products[0], false);
+  assert.equal(exportedBackup.tables.units[0].ifood_url, '');
   assert.equal(exportedBackup.tables.units[0].slug, 'existing');
   assert.equal(exportedBackup.tables.orders[0].id, 'existing-order');
   assert.deepEqual([...exportedFiles[`images/${imageKey}`]], [...imageBytes]);
@@ -1066,6 +1072,10 @@ test('ZIP backup restores every included image and rejects missing photos before
   assert.equal(imported.status, 200);
   assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, variants: 0, images: 1 });
   const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
+  const categoriesInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO categories'));
+  // Backup versão 1 continua aceito; os campos legados (shape, art, ifood_url do produto) são ignorados.
+  assert.doesNotMatch(productsInsert.query, /\bart\b|ifood_url/);
+  assert.doesNotMatch(categoriesInsert.query, /shape/);
   const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
   assert.notEqual(restoredProduct.image_key, imageKey);
   assert.equal(images.objects.size, 1);

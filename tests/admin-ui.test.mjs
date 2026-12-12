@@ -14,6 +14,23 @@ function loadScript(file, globals = {}) {
   return context;
 }
 
+// O painel é dividido por tela em script/admin/; carregue na mesma ordem de pages/admin.html.
+const ADMIN_SCRIPTS = ['core', 'catalog', 'units', 'orders', 'backup', 'main'];
+
+function readAdminScripts() {
+  return ADMIN_SCRIPTS
+    .map((name) => readFileSync(new URL(`../script/admin/${name}.js`, import.meta.url), 'utf8'))
+    .join('\n');
+}
+
+function loadAdminScripts(globals = {}) {
+  const context = loadScript('../script/admin/core.js', globals);
+  for (const name of ADMIN_SCRIPTS.slice(1)) {
+    vm.runInContext(readFileSync(new URL(`../script/admin/${name}.js`, import.meta.url), 'utf8'), context);
+  }
+  return context;
+}
+
 test('saving a store uses the submitted form from the delegated submit event', async () => {
   class TestForm {
     constructor() {
@@ -45,7 +62,7 @@ test('saving a store uses the submitted form from the delegated submit event', a
     }
   }
   const calls = [];
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     HTMLFormElement: TestForm,
     window: { LABOLARIA_API_URL: 'https://api.example.test', location: { origin: 'https://admin.example.test' } },
   });
@@ -80,7 +97,7 @@ test('saving a store uses the submitted form from the delegated submit event', a
 
 test('admin page exposes only Google sign-in and no password recovery form', () => {
   const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
-  const script = readFileSync(new URL('../script/admin.js', import.meta.url), 'utf8');
+  const script = readAdminScripts();
 
   assert.match(html, /id="google-signin-button"/);
   assert.doesNotMatch(html, /type="password"|id="login-form"|password-recovery-form|account-setup-form/);
@@ -92,20 +109,23 @@ test('admin page exposes only Google sign-in and no password recovery form', () 
 
 test('admin panel exposes pending orders, history, and manual human decisions', () => {
   const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
-  const script = readFileSync(new URL('../script/admin.js', import.meta.url), 'utf8');
+  const script = readAdminScripts();
 
   assert.match(html, /id="orders-heading"[^>]*>Pedidos/);
   assert.match(html, /data-order-view="pending"/);
   assert.match(html, /data-order-view="history"/);
   assert.match(html, /id="orders-list"/);
-  assert.match(html, /script\/admin\.js\?v=\d+/);
+  assert.match(html, /script\/admin\/orders\.js\?v=\d+/);
+  // Os scripts do painel carregam do núcleo para a inicialização, na ordem de ADMIN_SCRIPTS.
+  const loaded = [...html.matchAll(/script\/admin\/(\w+)\.js\?v=\d+/g)].map((match) => match[1]);
+  assert.deepEqual(loaded, ADMIN_SCRIPTS);
   assert.match(script, /\/api\/admin\/orders/);
   assert.match(script, /data-delivery-fee/);
   assert.match(script, /Revise e envie manualmente/);
 });
 
 test('approval records the manually agreed delivery fee and prepares a customer message', async () => {
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     window: { confirm: (message) => { context.confirmation = message; return true; } },
   });
   const order = {
@@ -154,7 +174,7 @@ test('approval records the manually agreed delivery fee and prepares a customer 
 });
 
 test('PDF receipt links are validated and added to the approval message', async () => {
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     window: { LABOLARIA_API_URL: 'https://cleia.example' },
     URL,
   });
@@ -379,7 +399,7 @@ test('cardapio keeps one card per product and stores each chosen size separately
 });
 
 test('admin size rows are validated and the product list shows the starting price', () => {
-  const context = loadScript('../script/admin.js');
+  const context = loadAdminScripts();
   assert.deepEqual(
     JSON.parse(JSON.stringify(context.collectProductSizes([
       { id: 'v-1', nome: ' Baby ', preco: '22', disponivel: true },
@@ -507,7 +527,7 @@ test('direct Google sign-in stores the verified session and opens the admin pane
 });
 
 test('product availability toggle updates optimistically and reverts when the request fails', async () => {
-  const context = loadScript('../script/admin.js');
+  const context = loadAdminScripts();
   const product = { id: 'product-1', nome: 'Bolo', disponivel: true };
   const status = { textContent: '' };
   const row = {
@@ -562,7 +582,7 @@ test('product availability toggle updates optimistically and reverts when the re
 
 test('product list renders the availability action beside Edit', () => {
   const list = { innerHTML: '' };
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     document: {
       addEventListener() {},
       createElement() {
@@ -799,7 +819,7 @@ test('selected product images are converted to WebP without retaining the source
       callback(new Blob(['converted-image'], { type }));
     },
   };
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     File,
     createImageBitmap: async () => bitmap,
     document: { addEventListener() {}, createElement: () => canvas },
@@ -815,7 +835,7 @@ test('selected product images are converted to WebP without retaining the source
 
 test('ZIP uploads are sent in ordered chunks and finalized after all chunks succeed', async () => {
   const calls = [];
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     window: { LABOLARIA_API_URL: 'https://api.example.test', location: { origin: 'https://admin.example.test' } },
   });
   context.showFeedback = () => {};
@@ -849,7 +869,7 @@ test('ZIP uploads are sent in ordered chunks and finalized after all chunks succ
 
 test('failed ZIP chunk uploads trigger server-side cleanup', async () => {
   const calls = [];
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     window: { LABOLARIA_API_URL: 'https://api.example.test', location: { origin: 'https://admin.example.test' } },
   });
   context.adminRequest = async (path) => {
@@ -871,7 +891,7 @@ test('failed ZIP chunk uploads trigger server-side cleanup', async () => {
 });
 
 test('admin orders are sorted by time and grouped by day', () => {
-  const context = loadScript('../script/admin.js');
+  const context = loadAdminScripts();
   const orders = [
     { id: 'b', createdAt: new Date(2026, 11, 12, 15, 30).getTime() },
     { id: 'a', createdAt: new Date(2026, 11, 11, 9, 0).getTime() },
@@ -894,7 +914,7 @@ test('approval link approves a pickup order only after the admin session is read
   const requests = [];
   const feedback = [];
   const rows = {};
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     URLSearchParams,
     URL,
     window: { location: { search: `?aprovar=${orderId.toUpperCase()}`, href: `https://cleia.example/pages/admin?aprovar=${orderId}` }, history: { replaceState(_s, _t, url) { feedback.push(`url:${url}`); } } },
@@ -952,7 +972,7 @@ test('logout clears the admin session and redirects to root', () => {
   const removed = [];
   const assigned = [];
   let disabledAutoSelect = false;
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     sessionStorage: {
       getItem: () => 'active-token',
       setItem() {},
@@ -980,7 +1000,7 @@ test('store deletion requires typing the exact store name and reloads stores on 
   const calls = [];
   let promptReply = 'Outro nome';
   let refreshed = 0;
-  const context = loadScript('../script/admin.js', {
+  const context = loadAdminScripts( {
     document: {
       addEventListener() {},
       createElement() {

@@ -118,7 +118,7 @@ export function groupVariants(rows) {
 
 export async function getMenu(env, apiOrigin) {
   const [categoryResult, productResult, unitResult, variantResult] = await Promise.all([
-    env.DB.prepare('SELECT id, name, icon, shape, color, description, position FROM categories ORDER BY position, name').all(),
+    env.DB.prepare('SELECT id, name, icon, color, description, position FROM categories ORDER BY position, name').all(),
     env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
     env.DB.prepare('SELECT id, name, slug, whatsapp, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, custom_links, delivery_origin_address FROM units ORDER BY position, name').all(),
     env.DB.prepare('SELECT id, product_id, name, price_cents, available, position FROM product_variants ORDER BY position, name').all(),
@@ -220,10 +220,6 @@ function categoryIcon(value) {
   return typeof value === 'string' && /^[a-z0-9-]{1,40}$/i.test(value) ? value : 'cake';
 }
 
-function categoryShape(value) {
-  return ['bolo', 'pote', 'piscininha', 'torta', 'broa', 'pudim'].includes(value) ? value : null;
-}
-
 export async function imageResponse(request, env, key, origin, ctx) {
   if (!/^[a-f0-9-]+\.(jpg|png|webp)$/.test(key)) {
     return responseJson({ error: 'Imagem não encontrada.' }, 404, origin);
@@ -270,12 +266,11 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     }
     const id = crypto.randomUUID();
     await env.DB.prepare(
-      'INSERT INTO categories (id, name, icon, shape, color, description, position) VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM categories))',
+      'INSERT INTO categories (id, name, icon, color, description, position) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM categories))',
     ).bind(
       id,
       body.nome.trim(),
       categoryIcon(body.icone),
-      categoryShape(body.forma),
       /^#[0-9a-f]{6}$/i.test(body.cor) ? body.cor : '#688048',
       String(body.descricao || '').slice(0, 300),
     ).run();
@@ -291,7 +286,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     const { variants, priceCents } = productVariantRows(body);
     await env.DB.batch([
       env.DB.prepare(
-        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM products WHERE category_id = ?), ?)',
+        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, available, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM products WHERE category_id = ?))',
       ).bind(
         id,
         body.categoria,
@@ -300,10 +295,8 @@ export async function handleCatalogAdmin(request, env, url, origin) {
         JSON.stringify(parseTags(body.tags)),
         priceCents,
         body.imageKey || null,
-        '',
         body.disponivel === false ? 0 : 1,
         body.categoria,
-        '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
       ),
       ...insertVariantStatements(env, id, variants),
     ]);
@@ -341,7 +334,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     // Manter os ids dos tamanhos preserva sacolas já abertas no cardápio.
     await env.DB.batch([
       env.DB.prepare(
-        'UPDATE products SET category_id = ?, name = ?, description = ?, tags = ?, price_cents = ?, image_key = ?, ifood_url = ?, available = ?, art = ? WHERE id = ?',
+        'UPDATE products SET category_id = ?, name = ?, description = ?, tags = ?, price_cents = ?, image_key = ?, available = ? WHERE id = ?',
       ).bind(
         body.categoria,
         body.nome.trim(),
@@ -349,9 +342,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
         JSON.stringify(parseTags(body.tags)),
         priceCents,
         body.imageKey || null,
-        '',
         body.disponivel === false ? 0 : 1,
-        '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
         productMatch[1],
       ),
       env.DB.prepare('DELETE FROM product_variants WHERE product_id = ?').bind(productMatch[1]),
@@ -394,11 +385,10 @@ export async function handleCatalogAdmin(request, env, url, origin) {
       return responseJson({ error: 'Informe o nome da categoria (até 80 caracteres).' }, 400, origin);
     }
     const result = await env.DB.prepare(
-      'UPDATE categories SET name = ?, icon = ?, shape = ?, color = ?, description = ? WHERE id = ?',
+      'UPDATE categories SET name = ?, icon = ?, color = ?, description = ? WHERE id = ?',
     ).bind(
       body.nome.trim(),
       categoryIcon(body.icone),
-      categoryShape(body.forma),
       /^#[0-9a-f]{6}$/i.test(body.cor) ? body.cor : '#688048',
       String(body.descricao || '').slice(0, 300),
       categoryMatch[1],

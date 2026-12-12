@@ -1,0 +1,287 @@
+// Painel · inicialização: login Google, sair e os listeners da página. Carregue por último.
+async function handleGoogleCredential(credential) {
+  if (typeof credential !== 'string' || !credential) {
+    throw new Error('O Google não retornou uma credencial válida.');
+  }
+  const result = await adminRequest('/api/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ credential }),
+  });
+  adminState.token = result.token;
+  sessionStorage.setItem('labolaria-admin-token', result.token);
+  setAuthenticated(true);
+  showFeedback(`Acesso autorizado para ${result.email}.`);
+  await refreshMenu();
+  await refreshOrders();
+  await handleApprovalLink();
+}
+
+async function initializeGoogleSignIn() {
+  const { clientId } = await adminRequest('/api/auth/google/config');
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Não foi possível carregar o login do Google.'));
+    document.head.appendChild(script);
+  });
+  if (!window.google?.accounts?.id) throw new Error('O login do Google não ficou disponível.');
+  window.google.accounts.id.initialize({
+    client_id: clientId,
+    callback: ({ credential }) => {
+      handleGoogleCredential(credential).catch((error) => showFeedback(error.message, true));
+    },
+    auto_select: false,
+  });
+  window.google.accounts.id.renderButton(admin$('#google-signin-button'), {
+    theme: 'outline',
+    size: 'large',
+    shape: 'pill',
+    text: 'signin_with',
+    width: 320,
+  });
+}
+
+function logoutAdmin() {
+  sessionStorage.removeItem('labolaria-admin-token');
+  adminState.token = '';
+  window.google?.accounts?.id?.disableAutoSelect();
+  setAuthenticated(false);
+  showFeedback('Você saiu do painel.');
+  window.location.assign('/');
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  if (!adminApiUrl) {
+    showFeedback('O painel precisa do endereço do Worker em script/config.js antes do primeiro acesso.', true);
+    return;
+  }
+  admin$('#product-form').addEventListener('submit', (event) => {
+    saveProduct(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#category-form').addEventListener('submit', (event) => {
+    addCategory(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#create-unit-form').addEventListener('submit', (event) => {
+    createUnit(event).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#export-backup').addEventListener('click', () => {
+    exportBackup().catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#import-backup-form').addEventListener('submit', (event) => {
+    importBackup(event).catch((error) => showFeedback(error.message, true));
+  });
+  const storeNameInput = admin$('#create-unit-form').elements.namedItem('nome');
+  const storeSlugInput = admin$('#create-unit-form').elements.namedItem('slug');
+  storeNameInput.addEventListener('input', () => {
+    if (!storeSlugInput.dataset.customized) storeSlugInput.value = makeStoreSlug(storeNameInput.value);
+    updateStoreUrlPreview();
+  });
+  storeSlugInput.addEventListener('input', () => {
+    storeSlugInput.dataset.customized = 'true';
+    storeSlugInput.value = makeStoreSlug(storeSlugInput.value);
+    updateStoreUrlPreview();
+  });
+  updateStoreUrlPreview();
+  admin$('#unit-list').addEventListener('submit', (event) => {
+    if (event.target.matches('[data-unit-form]')) {
+      saveUnit(event).catch((error) => showFeedback(error.message, true));
+    }
+  });
+  admin$('#unit-list').addEventListener('click', (event) => {
+    const deleteUnitButton = event.target.closest('[data-delete-unit]');
+    if (deleteUnitButton) {
+      deleteUnit(deleteUnitButton.dataset.deleteUnit).catch((error) => showFeedback(error.message, true));
+      return;
+    }
+
+    const button = event.target.closest('[data-edit-link]');
+    if (button) {
+      const form = button.closest('[data-unit-form]');
+      const field = form.elements.namedItem(button.dataset.editLink);
+      field.disabled = false;
+      field.focus();
+      button.textContent = field.value.trim() ? 'Editando botão' : 'Adicionando botão';
+      return;
+    }
+
+    const addButton = event.target.closest('[data-add-custom-link]');
+    if (addButton) {
+      const form = addButton.closest('[data-unit-form]');
+      const list = form.querySelector('[data-custom-links-list]');
+      if (list.children.length >= 20) {
+        showFeedback('Cada loja pode ter até 20 botões personalizados.', true);
+        return;
+      }
+      list.insertAdjacentHTML('beforeend', renderCustomLinkRow());
+      list.lastElementChild.querySelector('[data-custom-link-title]').focus();
+      return;
+    }
+
+    const removeButton = event.target.closest('[data-remove-custom-link]');
+    if (removeButton) {
+      removeButton.closest('[data-custom-link]').remove();
+      return;
+    }
+
+    const moveButton = event.target.closest('[data-move-custom-link]');
+    if (moveButton) {
+      const row = moveButton.closest('[data-custom-link]');
+      const sibling = moveButton.dataset.moveCustomLink === 'up' ? row.previousElementSibling : row.nextElementSibling;
+      if (!sibling) return;
+      if (moveButton.dataset.moveCustomLink === 'up') row.parentElement.insertBefore(row, sibling);
+      else row.parentElement.insertBefore(sibling, row);
+    }
+  });
+  admin$('#order-filters').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-order-view]');
+    if (!button) return;
+    refreshOrders(button.dataset.orderView).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#order-sort').value = adminState.orderSort;
+  admin$('#order-sort').addEventListener('change', (event) => {
+    adminState.orderSort = event.target.value === 'newest' ? 'newest' : 'oldest';
+    try {
+      localStorage.setItem('labolaria-order-sort', adminState.orderSort);
+    } catch {
+      // Preferência apenas local; sem armazenamento, vale até recarregar.
+    }
+    renderOrders();
+  });
+  admin$('#refresh-orders').addEventListener('click', () => {
+    refreshOrders().catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#orders-list').addEventListener('click', async (event) => {
+    const actionButton = event.target.closest('[data-order-action]');
+    if (actionButton) {
+      try {
+        await performOrderAction(actionButton);
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
+
+    const receiptButton = event.target.closest('[data-order-receipt]');
+    if (receiptButton) {
+      try {
+        await generateOrderReceiptLink(receiptButton);
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
+
+    const copyReceiptButton = event.target.closest('[data-copy-receipt-link]');
+    if (copyReceiptButton) {
+      try {
+        const receiptLink = adminState.receiptLinks[copyReceiptButton.dataset.orderId];
+        if (!receiptLink) throw new Error('Gere um link de PDF válido antes de copiá-lo.');
+        if (!navigator.clipboard?.writeText) throw new Error('A cópia não está disponível neste navegador.');
+        await navigator.clipboard.writeText(receiptLink.url);
+        showFeedback('Link protegido do PDF copiado. Ele expira em 7 dias.');
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
+
+    const copyButton = event.target.closest('[data-copy-order-message]');
+    if (copyButton) {
+      try {
+        const message = copyButton.closest('[data-order-row]').querySelector('[data-order-message]').value;
+        if (!navigator.clipboard?.writeText) throw new Error('A cópia não está disponível neste navegador.');
+        await navigator.clipboard.writeText(message);
+        showFeedback('Mensagem copiada. Revise e envie manualmente pelo WhatsApp.');
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+    }
+  });
+  admin$('#logout').addEventListener('click', logoutAdmin);
+  admin$('#new-product').addEventListener('click', resetProductForm);
+  admin$('#add-size').addEventListener('click', () => {
+    try { addSizeRows([{}]); } catch (error) { showFeedback(error.message, true); }
+  });
+  admin$('#add-default-sizes').addEventListener('click', () => {
+    try { addSizeRows(DEFAULT_SIZE_NAMES.map((nome) => ({ nome }))); } catch (error) { showFeedback(error.message, true); }
+  });
+  admin$('#size-rows').addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-remove-size]');
+    if (!remove) return;
+    remove.closest('[data-size-row]').remove();
+    updatePriceFieldForSizes();
+  });
+  admin$('#cancel-product-edit').addEventListener('click', resetProductForm);
+  admin$('#remove-image').addEventListener('click', () => {
+    adminState.imageKey = '';
+    adminState.imageUrl = '';
+    admin$('#product-form').elements.namedItem('image').value = '';
+    admin$('#image-preview').classList.add('hidden');
+  });
+  admin$('#product-list').addEventListener('click', async (event) => {
+    const editButton = event.target.closest('[data-edit-product]');
+    const availabilityButton = event.target.closest('[data-toggle-availability]');
+    const deleteButton = event.target.closest('[data-delete-product]');
+    try {
+      if (editButton) {
+        const product = adminState.products.find((item) => item.id === editButton.dataset.editProduct);
+        if (product) editProduct(product);
+      } else if (availabilityButton) {
+        const product = adminState.products.find((item) => item.id === availabilityButton.dataset.toggleAvailability);
+        if (product) await toggleProductAvailability(product, availabilityButton);
+      } else if (deleteButton && window.confirm('Excluir este produto e a foto associada?')) {
+        await adminRequest(`/api/admin/products/${encodeURIComponent(deleteButton.dataset.deleteProduct)}`, { method: 'DELETE' });
+        await refreshMenu();
+        showFeedback('Produto excluído.');
+      }
+    } catch (error) {
+      showFeedback(error.message, true);
+    }
+  });
+  admin$('#category-list').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-delete-category]');
+    if (!button || !window.confirm('Excluir esta categoria? Ela precisa estar sem produtos.')) return;
+    try {
+      await adminRequest(`/api/admin/categories/${encodeURIComponent(button.dataset.deleteCategory)}`, { method: 'DELETE' });
+      await refreshMenu();
+      showFeedback('Categoria excluída.');
+    } catch (error) {
+      showFeedback(error.message, true);
+    }
+  });
+  admin$('#product-form').elements.namedItem('image').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const previewUrl = URL.createObjectURL(file);
+    admin$('#image-preview img').src = previewUrl;
+    admin$('#image-preview').classList.remove('hidden');
+  });
+
+  if (adminState.token) {
+    try {
+      await adminRequest('/api/admin/session');
+      setAuthenticated(true);
+      await refreshMenu();
+      try {
+        await refreshOrders();
+        await handleApprovalLink();
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+    } catch (error) {
+      sessionStorage.removeItem('labolaria-admin-token');
+      adminState.token = '';
+      setAuthenticated(false);
+      showFeedback(error.message, true);
+    }
+  }
+  if (!adminState.token) {
+    try {
+      await initializeGoogleSignIn();
+    } catch (error) {
+      showFeedback(error.message, true);
+    }
+  }
+});
