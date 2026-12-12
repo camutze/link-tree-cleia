@@ -6,6 +6,7 @@ const adminState = {
   units: [],
   orders: [],
   orderView: 'pending',
+  receiptLinks: {},
   editingProductId: '',
   imageKey: '',
   imageUrl: '',
@@ -259,6 +260,10 @@ function buildOrderApprovalMessage(order) {
   } else {
     lines.push('Retirada na loja.');
   }
+  const receiptLink = adminState.receiptLinks[order.id];
+  if (receiptLink) {
+    lines.push('', `PDF do pedido (link válido até ${new Date(receiptLink.expiresAt).toLocaleString('pt-BR')}):`, receiptLink.url);
+  }
   return lines.join('\n');
 }
 
@@ -273,6 +278,7 @@ function renderOrders() {
 
   list.innerHTML = adminState.orders.map((order) => {
     const message = order.status === 'approved' ? buildOrderApprovalMessage(order) : '';
+    const receiptLink = adminState.receiptLinks[order.id];
     const whatsappUrl = order.customerPhone
       ? `https://wa.me/${encodeURIComponent(order.customerPhone)}?text=${encodeURIComponent(message)}`
       : '';
@@ -299,6 +305,13 @@ function renderOrders() {
       ? `<details class="rounded-xl bg-bolaria-sageLight/60 p-3">
            <summary class="cursor-pointer text-sm font-semibold">Mensagem de aprovação para WhatsApp</summary>
            <textarea data-order-message readonly rows="8" aria-label="Mensagem de aprovação para ${escapeAdminHtml(order.customerName)}" class="mt-3 w-full rounded-lg border border-bolaria-sage/30 bg-white p-3 text-sm">${escapeAdminHtml(message)}</textarea>
+           <div class="mt-3 rounded-xl border border-bolaria-sage/25 p-3">
+             <div class="flex flex-wrap items-center gap-2">
+               <button type="button" data-order-receipt data-order-id="${escapeAdminHtml(order.id)}" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-white">${receiptLink ? 'Gerar novo link do PDF' : 'Gerar PDF e link (7 dias)'}</button>
+               ${receiptLink ? `<a href="${escapeAdminHtml(receiptLink.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white hover:bg-bolaria-oliveDark">Abrir PDF</a><button type="button" data-copy-receipt-link data-order-id="${escapeAdminHtml(order.id)}" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-white">Copiar link</button>` : ''}
+             </div>
+             ${receiptLink ? `<p class="mt-2 text-xs text-bolaria-forest/70">Link protegido, válido até ${new Date(receiptLink.expiresAt).toLocaleString('pt-BR')}. A mensagem abaixo também inclui esse link.</p>` : ''}
+           </div>
            <div class="mt-2 flex flex-wrap items-center gap-2">
              <button type="button" data-copy-order-message class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-white">Copiar mensagem</button>
              ${whatsappUrl ? `<a href="${escapeAdminHtml(whatsappUrl)}" target="_blank" rel="noopener noreferrer" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white hover:bg-bolaria-oliveDark">Revisar no WhatsApp</a>` : '<span class="text-xs text-bolaria-forest/70">O cliente não informou telefone; copie a mensagem para enviá-la por outro meio.</span>'}
@@ -408,6 +421,38 @@ async function performOrderAction(button) {
         showFeedback(`A ação foi salva, mas não foi possível atualizar a lista: ${error.message}`, true);
       }
     }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function generateOrderReceiptLink(button) {
+  const orderId = button.dataset.orderId;
+  const order = adminState.orders.find((item) => item.id === orderId);
+  if (!order || order.status !== 'approved') throw new Error('O PDF só pode ser gerado para um pedido aprovado.');
+
+  button.disabled = true;
+  try {
+    const result = await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/receipt-link`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    const receiptUrl = new URL(result.url);
+    const expectedOrigin = new URL(adminUrl('/')).origin;
+    if (receiptUrl.origin !== expectedOrigin
+      || receiptUrl.pathname !== `/api/order-receipts/${orderId}.pdf`
+      || !receiptUrl.searchParams.has('token')
+      || !Number.isSafeInteger(result.expiresAt)
+      || result.expiresAt <= Date.now()
+      || result.expiresAt > Date.now() + 7 * 24 * 60 * 60 * 1000 + 5000) {
+      throw new Error('O servidor retornou um link de PDF inválido ou com validade incorreta.');
+    }
+    adminState.receiptLinks[orderId] = {
+      url: receiptUrl.toString(),
+      expiresAt: result.expiresAt,
+    };
+    renderOrders();
+    showFeedback('Link do PDF gerado. Ele expira em 7 dias e foi incluído na mensagem de aprovação.');
   } finally {
     button.disabled = false;
   }
@@ -867,6 +912,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (actionButton) {
       try {
         await performOrderAction(actionButton);
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
+
+    const receiptButton = event.target.closest('[data-order-receipt]');
+    if (receiptButton) {
+      try {
+        await generateOrderReceiptLink(receiptButton);
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
+
+    const copyReceiptButton = event.target.closest('[data-copy-receipt-link]');
+    if (copyReceiptButton) {
+      try {
+        const receiptLink = adminState.receiptLinks[copyReceiptButton.dataset.orderId];
+        if (!receiptLink) throw new Error('Gere um link de PDF válido antes de copiá-lo.');
+        if (!navigator.clipboard?.writeText) throw new Error('A cópia não está disponível neste navegador.');
+        await navigator.clipboard.writeText(receiptLink.url);
+        showFeedback('Link protegido do PDF copiado. Ele expira em 7 dias.');
       } catch (error) {
         showFeedback(error.message, true);
       }

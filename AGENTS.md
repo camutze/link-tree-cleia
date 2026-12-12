@@ -19,6 +19,8 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 - Melhorias mobile do Linktree, autenticação Google direta na página inicial e animações da logo com suporte a `prefers-reduced-motion`.
 - Fluxo público de pedidos com endereço livre, origem manual por loja, subtotal recalculado no Worker, pedido pendente e link de rota gratuito; migration 0009 aplicada e Worker publicado.
 - Painel de pedidos pendentes/histórico, decisões humanas e mensagem de aprovação manual; migration 0010 aplicada e funcionalidade publicada.
+- PDF térmico de 80 mm para pedido aprovado ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), com link assinado por HMAC (`SESSION_SECRET`) válido por 7 dias e sem tabela no D1. Cancelar o pedido invalida o PDF.
+- Cardápio 100% alimentado pelo cadastro: sem catálogo fixo no código e sem ilustrações geradas; produto sem foto mostra o ícone e a cor da categoria. A rota `/api/admin/seed` foi removida. As colunas `products.art` e `categories.shape` são legadas (gravadas como `{}`/`NULL`, mantidas por compatibilidade de backup).
 
 ## Produção — última verificação em 2026-12-12
 
@@ -29,6 +31,7 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 
 ## Regras de desenvolvimento e publicação
 
+- **Nunca publique código que não esteja commitado e enviado ao `origin/main`.** Em 12/12/2026 o PDF de pedidos foi publicado sem commit e teve de ser recuperado do bundle da Cloudflare. `npm run deploy:worker` recusa publicar com a árvore suja.
 - Testes: `npm test` (`node --test`). Antes de concluir, rode testes relevantes, `git diff --check` e revise `git diff`/`git status`.
 - Deploy: `npm run deploy:worker`. Migrations remotas: `npm run db:migrate:remote`, somente após confirmar explicitamente conta, banco, migration pendente e impacto.
 - Para futuras alterações, não aplicar migrations remotas nem publicar sem confirmação explícita do usuário. Não configurar faturamento ou chaves pagas de Maps.
@@ -38,6 +41,7 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 ## Arquivos principais
 
 - [cloudflare/worker.mjs](./cloudflare/worker.mjs) — rotas, autenticação, pedidos e backups.
+- [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) — gerador do PDF térmico; [cloudflare/backup-archive.mjs](./cloudflare/backup-archive.mjs) — ZIP de backup.
 - [cloudflare/migrations/](./cloudflare/migrations/) — schema D1.
 - [pages/stores.html](./pages/stores.html), [script/stores.js](./script/stores.js) — raiz e seletor.
 - [linktree.html](./linktree.html), [script/links.js](./script/links.js) — Linktree.
@@ -45,29 +49,48 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 - [pages/admin.html](./pages/admin.html), [script/admin.js](./script/admin.js) — painel.
 - [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs), [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs) — testes.
 
-## Plano
+## Plano (reestruturado em 2026-12-12)
 
-### Etapas concluídas e publicadas
+Regra de cada etapa: decisões de produto confirmadas → testes (`npm test`) → `?v=N` atualizado → commit e push → autorização explícita → deploy → conferência em produção. Marque `[x]` só depois da conferência em produção.
 
-1. Painel e acesso: disponibilidade rápida de produtos, seletor de lojas, layout mobile e autenticação Google direta.
-2. Efeitos visuais: animação da logo e bolinhas interativas, respeitando movimento reduzido.
+### Concluído
 
-### Pedidos sem API paga — fluxo público publicado
+- [x] Painel e acesso: disponibilidade rápida, seletor de lojas, layout mobile, login Google direto.
+- [x] Efeitos visuais: animação da logo e bolinhas interativas com `prefers-reduced-motion`.
+- [x] Pedidos sem API paga: retirada/entrega com endereço livre, frete a combinar, subtotal no Worker, rate limit e backup (migration 0009).
+- [x] Decisões administrativas: pendentes/histórico, aprovar/rejeitar/cancelar com confirmação humana, frete combinado (migration 0010).
+- [x] PDF térmico de 80 mm com link de 7 dias (publicado em 12/12/2026; código recuperado e commitado depois).
 
-- Entrega exige endereço digitado; origem da loja é configurada manualmente. A mensagem WhatsApp inclui link do Google Maps, frete “a combinar” e aviso para conferir manualmente rotas acima de 7 km.
-- Sem cálculo de distância e sem recusa automática. Telefone opcional em pedidos imediatos; será obrigatório quando o fluxo de agendamento for implementado.
-- Worker valida endereço/itens, calcula subtotal, salva pedidos pendentes, limita tentativas e inclui pedidos no backup.
-- Migration `0009_orders_and_delivery.sql` guarda origem, pedidos, snapshots e rate limit; não contém Places, distância nem taxa calculada. Foi aplicada ao D1 remoto.
+### Etapa A — Reconciliação e limpeza (código pronto, aguardando commit/deploy)
 
-### Decisões administrativas de pedidos — publicadas
+- [x] Recuperar no repositório o PDF que estava só em produção; testes de token (expiração, adulteração, outro pedido, outro segredo, pedido cancelado) e da interface.
+- [x] Cardápio: remover catálogo fixo (~80 bolos), gerador de ilustrações SVG e rota `/api/admin/seed`; produto sem foto usa ícone da categoria; `arte`/`forma` saem de `/api/menu`.
+- [x] Corrigir: falha de rede no cardápio apagava a sacola salva; link `?categoria=` era ignorado; botão “Falar no WhatsApp” tinha `class` duplicado e ficava sem estilo.
+- [x] Testes de UI deixam de fixar números de `?v=N`; `deploy:worker` exige árvore limpa.
+- [ ] Commit, push, deploy autorizado e conferência de `/<slug>`, `/pages/cardapio?unidade=…`, `/pages/admin` e de um PDF real.
 
-- Painel lista pedidos pendentes e histórico; aprovar/rejeitar/cancelar exige sessão administrativa e confirmação humana.
-- Na aprovação de entrega, registrar frete combinado em centavos (R$ 0,00 é válido); pedidos para retirada não têm frete.
-- A mensagem de aprovação fica pronta para revisão e envio manual pelo WhatsApp. Nenhuma mensagem é enviada automaticamente; telefone do cliente pode estar ausente.
-- Migration `0010_order_decisions.sql` persiste frete e horário da última mudança de status, com compatibilidade para backups antigos. Aplicada ao D1 remoto e publicada.
+### Etapa B — Validação com a loja (pequena, sem código)
 
-### Próximas etapas
+- [ ] Imprimir um PDF real na impressora térmica de 80 mm e ajustar margens/fonte se necessário.
+- [ ] Cadastrar foto em todos os produtos; revisar ícones e cores das categorias (agora são o visual de quem não tem foto).
 
-3. PDF térmico compacto de 80 mm para pedido aprovado, com link protegido que expira em 7 dias; preparar envio manual no WhatsApp.
-5. Agendamento: definir antecedência, horários, limites e dias bloqueados; telefone obrigatório nesse fluxo. Escolher provedor de pagamento. Pagamento não aprova pedidos automaticamente. Google Agenda só recebe encomendas agendadas aprovadas manualmente; exige OAuth separado e refresh token protegido.
-6. Domínio próprio: bloqueado até a compra do domínio. Depois configurar zona/Custom Domain, `ALLOWED_ORIGINS`, OAuth e testar rotas mantendo `cleia.camutze.com`.
+### Etapa C — Dívida técnica (média, sem mudança de comportamento)
+
+- [ ] Dividir `cloudflare/worker.mjs` (~1.600 linhas) em módulos: `auth`, `catalog`, `units`, `orders`, `backup`, mantendo os testes atuais como rede de segurança.
+- [ ] Planejar migration que remova as tabelas legadas da 0007 (`admin_credentials`, `admin_recovery_tokens`) e as colunas `products.art`/`categories.shape`/`products.ifood_url`, ajustando o formato do backup (versão 2, aceitando a 1). Só aplicar com autorização.
+
+### Etapa D — Encomendas agendadas (grande; começar pelas decisões)
+
+1. [ ] Decisões com a Cleia: quais produtos são “sob encomenda” (flag por produto ou categoria); antecedência mínima; horários de retirada/entrega; limite por dia; dias bloqueados. Telefone passa a ser obrigatório nesse fluxo.
+2. [ ] Migration + API: data/horário agendado no pedido, flag no produto, validações no Worker e no backup.
+3. [ ] Cardápio: seletor de data/horário somente quando a sacola tiver item sob encomenda.
+4. [ ] Painel: filtro por data, visão “próximas encomendas” e data no PDF.
+5. [ ] Google Agenda: OAuth separado (authorization code, escopo `calendar.events`, `GOOGLE_CLIENT_SECRET` como secret, refresh token criptografado no D1, restrito ao `sub` vinculado). Criar evento só na aprovação manual; remover no cancelamento; falha da API não desfaz a aprovação (`calendar_sync_error`).
+
+### Etapa E — Pagamento (depois da D)
+
+- [ ] Escolher provedor. Pagamento nunca aprova pedido automaticamente.
+
+### Etapa F — Domínio próprio (bloqueada)
+
+- [ ] Aguardar a compra do domínio. Depois: zona/Custom Domain, `ALLOWED_ORIGINS`, origem no OAuth (e redirect da Etapa D), testes de rotas, mantendo `cleia.camutze.com`.

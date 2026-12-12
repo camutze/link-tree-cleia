@@ -98,7 +98,7 @@ test('admin panel exposes pending orders, history, and manual human decisions', 
   assert.match(html, /data-order-view="pending"/);
   assert.match(html, /data-order-view="history"/);
   assert.match(html, /id="orders-list"/);
-  assert.match(html, /script\/admin\.js\?v=12/);
+  assert.match(html, /script\/admin\.js\?v=\d+/);
   assert.match(script, /\/api\/admin\/orders/);
   assert.match(script, /data-delivery-fee/);
   assert.match(script, /Revise e envie manualmente/);
@@ -151,6 +151,44 @@ test('approval records the manually agreed delivery fee and prepares a customer 
   };
   await assert.rejects(context.performOrderAction(invalidButton), /valor válido para o frete/);
   assert.equal(requests.length, 1);
+});
+
+test('PDF receipt links are validated and added to the approval message', async () => {
+  const context = loadScript('../script/admin.js', {
+    window: { LABOLARIA_API_URL: 'https://cleia.example' },
+    URL,
+  });
+  const order = {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    status: 'approved',
+    customerName: 'Cliente',
+    unitName: 'Loja',
+    items: [{ quantity: 1, name: 'Bolo', lineTotalCents: 2500 }],
+    fulfillment: 'pickup',
+    subtotalCents: 2500,
+    deliveryFeeCents: null,
+  };
+  vm.runInContext(`adminState.orders = [${JSON.stringify(order)}]`, context);
+  context.renderOrders = () => {};
+  context.showFeedback = (text) => { context.feedback = text; };
+  const button = { dataset: { orderId: order.id }, disabled: false };
+  const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const goodUrl = `https://cleia.example/api/order-receipts/${order.id}.pdf?token=abc`;
+
+  context.adminRequest = async () => ({ url: `https://evil.example/api/order-receipts/${order.id}.pdf?token=abc`, expiresAt });
+  await assert.rejects(context.generateOrderReceiptLink(button), /link de PDF inválido/);
+  context.adminRequest = async () => ({ url: goodUrl, expiresAt: expiresAt + 60_000 });
+  await assert.rejects(context.generateOrderReceiptLink(button), /link de PDF inválido/);
+  assert.equal(button.disabled, false);
+
+  context.adminRequest = async (path) => { context.requestedPath = path; return { url: goodUrl, expiresAt }; };
+  await context.generateOrderReceiptLink(button);
+  assert.equal(context.requestedPath, `/api/admin/orders/${order.id}/receipt-link`);
+  assert.match(context.feedback, /expira em 7 dias/);
+  assert.match(context.buildOrderApprovalMessage(order), /PDF do pedido \(link válido até .*\):\n.*order-receipts/);
+
+  vm.runInContext(`adminState.orders[0].status = 'pending'`, context);
+  await assert.rejects(context.generateOrderReceiptLink(button), /só pode ser gerado para um pedido aprovado/);
 });
 
 test('cardapio requires an address for delivery, keeps phone optional and explains manual freight', () => {
@@ -208,6 +246,78 @@ test('delivery address becomes required only when delivery is selected', () => {
   assert.equal(elements['delivery-fields'].classList.hidden, true);
 });
 
+function loadMenuScript({ fetch, storage = {} } = {}) {
+  const status = { textContent: '', classList: { hidden: true, toggle(_name, value) { this.hidden = value; } } };
+  const context = loadScript('../script/cardapio.js', {
+    URLSearchParams,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    console: { error() {} },
+    fetch,
+    localStorage: {
+      getItem: (key) => storage[key] ?? null,
+      setItem: (key, value) => { storage[key] = value; },
+    },
+    window: { location: { search: '?unidade=store-1' }, LABOLARIA_API_URL: 'https://cleia.example' },
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => (selector === '#menu-status' ? status : null),
+      createElement: () => {
+        const element = { set textContent(value) { this.innerHTML = String(value).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`); } };
+        return element;
+      },
+    },
+  });
+  return { context, status, storage };
+}
+
+test('cardapio has no hardcoded catalog or generated illustrations', () => {
+  const script = readFileSync(new URL('../script/cardapio.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(script, /Bolo de Cenoura|cakeSvg|arteAutomatica|SABORES|svgPiscininha/);
+  assert.match(script, /\/api\/menu/);
+});
+
+test('cardapio keeps the saved bag when the menu request fails', async () => {
+  const storage = { 'labolaria-store-1:sacola': JSON.stringify({ 'p-1': 2 }) };
+  const { context, status } = loadMenuScript({
+    storage,
+    fetch: async () => { throw new Error('offline'); },
+  });
+  await context.loadRemoteMenu();
+  assert.equal(storage['labolaria-store-1:sacola'], JSON.stringify({ 'p-1': 2 }));
+  assert.match(status.textContent, /Não foi possível carregar o cardápio/);
+  assert.equal(status.classList.hidden, false);
+});
+
+test('cardapio restores priced, available bag items and shows the category icon without a photo', async () => {
+  const storage = { 'labolaria-store-1:sacola': JSON.stringify({ 'p-1': 2, 'p-2': 1, removido: 3 }) };
+  const { context } = loadMenuScript({
+    storage,
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        units: [{ id: 'store-1', nome: 'Loja', whatsapp: '5541999991234' }],
+        categories: [{ id: 'c-1', nome: 'Bolos', icone: 'cake-slice', cor: '#C9852C' }],
+        products: [
+          { id: 'p-1', nome: 'Bolo', categoria: 'c-1', preco: 25, disponivel: true, imagem: '' },
+          { id: 'p-2', nome: 'Pudim', categoria: 'c-1', preco: 10, disponivel: false, imagem: '' },
+          { id: 'p-3', nome: 'Sem preço', categoria: 'c-1', preco: null, disponivel: true, imagem: '' },
+        ],
+      }),
+    }),
+  });
+  await context.loadRemoteMenu();
+  assert.equal(vm.runInContext('bolos.length', context), 2);
+  assert.equal(JSON.stringify(vm.runInContext('state.sacola', context)), JSON.stringify({ 'p-1': 2 }));
+  assert.equal(storage['labolaria-store-1:sacola'], JSON.stringify({ 'p-1': 2 }));
+  const visual = vm.runInContext('productVisual(bolos[0])', context);
+  assert.match(visual, /data-lucide="cake-slice"/);
+  assert.match(visual, /color:#C9852C/);
+  const photo = vm.runInContext("productVisual({ ...bolos[0], imagem: 'https://cleia.example/media/a.webp' })", context);
+  assert.match(photo, /<img src="https:\/\/cleia\.example\/media\/a\.webp"/);
+});
+
 test('WhatsApp order message includes manual freight note and route without requiring a phone', () => {
   const context = loadScript('../script/cardapio.js', {
     URLSearchParams,
@@ -246,7 +356,7 @@ test('store landing starts Google sign-in directly and labels the store list', (
   assert.match(html, /id="google-signin-button"/);
   assert.match(html, /id="google-signin-feedback"/);
   assert.match(html, /id="stores-heading"[^>]*>Lojas cadastradas/);
-  assert.match(html, /script\/stores\.js\?v=3/);
+  assert.match(html, /script\/stores\.js\?v=\d+/);
   assert.match(script, /accounts\.google\.com\/gsi\/client/);
   assert.match(script, /\/api\/auth\/google/);
   assert.match(script, /sessionStorage\.setItem\('labolaria-admin-token', result\.token\)/);
@@ -373,8 +483,8 @@ test('Linktree keeps its first actions visible on a compact mobile screen', () =
   assert.match(html, /md:pt-20/);
   assert.match(html, /h-24 w-24 rounded-full md:h-48 md:w-48 lg:h-56 lg:w-56/);
   assert.match(html, /mt-5 flex w-full flex-col gap-2\.5 md:mt-12 md:gap-5/);
-  assert.match(html, /css\/style\.css\?v=5/);
-  assert.match(html, /script\/links\.js\?v=5/);
+  assert.match(html, /css\/style\.css\?v=\d+/);
+  assert.match(html, /script\/links\.js\?v=\d+/);
 });
 
 test('Linktree loads its logo effects only on the Linktree and respects reduced motion', () => {
@@ -383,7 +493,7 @@ test('Linktree loads its logo effects only on the Linktree and respects reduced 
   const css = readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
 
   assert.match(html, /data-logo-motion/);
-  assert.match(html, /script\/logo-fx\.js\?v=1/);
+  assert.match(html, /script\/logo-fx\.js\?v=\d+/);
   assert.doesNotMatch(storesHtml, /logo-fx\.js/);
   assert.match(css, /\.blob \{[^}]*pointer-events: none;/s);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);

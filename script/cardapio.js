@@ -1,151 +1,15 @@
 /**
- * La Bolaria · Cardápio compartilhado entre as lojas
+ * La Bolaria · Cardápio compartilhado entre as lojas.
  *
- * Os arrays `categorias` e `bolos` abaixo são o catálogo local de fallback.
- * O catálogo publicado é carregado da API e editado pelo painel administrativo.
- * Sabores baseados no cardápio oficial da marca (https://labolaria.com.br/).
- *
- * Campos de cada bolo:
- *   nome       (obrigatório) Nome que aparece no card e na mensagem do WhatsApp.
- *   categoria  (obrigatório) O `id` de uma das categorias.
- *   descricao  (opcional)    Uma frase curta sobre o sabor.
- *   tags       (opcional)    Selos do card, ex.: ['Mais pedido'].
- *   imagem     (opcional)    Caminho de uma foto, ex.: '../src/bolos/cenoura.jpg'.
- *                            Sem foto, o card mostra uma ilustração com as cores
- *                            do sabor, deduzidas automaticamente pelo nome.
- *   arte       (opcional)    Força cores da ilustração:
- *                            { massa, cobertura, fundo, mesclado, gotas, confeitos, coco, morango, castanhas, forma }.
- *   disponivel (opcional)    false = aparece como "Indisponível" e não entra no pedido.
- *
- * Campos de cada categoria:
- *   id, nome, icone (Lucide), forma (desenho: bolo | pote | piscininha | torta | broa | pudim),
- *   cor (destaque do filtro e do título da seção), descricao (opcional).
+ * Categorias, produtos, preços, fotos e disponibilidade vêm de `/api/menu` e são
+ * cadastrados no painel administrativo. A loja ativa chega pelo parâmetro `?unidade=`.
  */
 
-let categorias = [
-  { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
-  { id: 'bolos', nome: 'Nossos Bolos', icone: 'cake', forma: 'bolo', cor: '#688048',
-    descricao: 'Bolos caseiros com aquele toque mineiro, do jeitinho da casa de vó.' },
-  { id: 'piscininha', nome: 'Piscininha', icone: 'waves', forma: 'piscininha', cor: '#C9852C',
-    descricao: 'Bolo na forma, afundadinho em cobertura cremosa. Para comer de colher.' },
-  { id: 'pote', nome: 'Bolo no Pote', icone: 'cup-soda', forma: 'pote', cor: '#B05A6A',
-    descricao: 'Camadas de bolo e creme no pote, prontas para levar.' },
-  { id: 'molhadinhos', nome: 'Molhadinhos', icone: 'droplets', forma: 'piscininha', cor: '#4F86A0',
-    descricao: 'Bolos bem molhadinhos e geladinhos.' },
-  { id: 'tortas', nome: 'Tortas', icone: 'pie-chart', forma: 'torta', cor: '#916E2A',
-    descricao: 'Tortas cremosas para dividir (ou não).' },
-  { id: 'broas', nome: 'Broas', icone: 'wheat', forma: 'broa', cor: '#B07A1F',
-    descricao: 'Broas mineiras quentinhas, perfeitas com café.' },
-  { id: 'fit-diet', nome: 'Fit & Diet', icone: 'leaf', forma: 'bolo', cor: '#4F8A5B',
-    descricao: 'Opções fit e diet, sem abrir mão do sabor.' },
-  { id: 'pudins', nome: 'Pudins', icone: 'circle-dot', forma: 'pudim', cor: '#A0522D' },
-];
+const CATEGORIA_TODOS = { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' };
+const COR_PADRAO = '#688048';
 
-let bolos = [
-  // ---------- Nossos Bolos ----------
-  { nome: 'Bolo de Cenoura', categoria: 'bolos', tags: ['Clássico'] },
-  { nome: 'Bolo de Cenoura com Gotas de Chocolate', categoria: 'bolos' },
-  { nome: 'Bolo de Mármore (Cenoura com Chocolate)', categoria: 'bolos', arte: { massa: '#E8893A', mesclado: '#6B3F26' } },
-  { nome: 'Bolo de Chocolate', categoria: 'bolos' },
-  { nome: 'Bolo de Chocolate com Cobertura de Chocolate ao Leite Vulcão e Confetes', categoria: 'bolos', arte: { massa: '#6B3F26', cobertura: '#7A4A2E', confeitos: true } },
-  { nome: 'Bolo Formigueiro', categoria: 'bolos', arte: { massa: '#EAD2A4', gotas: '#4A2A1A' } },
-  { nome: 'Bolo Mesclado (Baunilha com Chocolate)', categoria: 'bolos', arte: { massa: '#F1DCA7', mesclado: '#6B3F26' } },
-  { nome: 'Bolo Dois Amores (Ninho com Chocolate)', categoria: 'bolos', arte: { massa: '#6B3F26', cobertura: '#FFF4E0' } },
-  { nome: 'Bolo de Ninho', categoria: 'bolos' },
-  { nome: 'Bolo de Ninho Colorido com Cobertura Vulcão de Leite Ninho e Brigadeiro Colorido', categoria: 'bolos', arte: { massa: '#F3E3C3', cobertura: '#FFF8EC', confeitos: true } },
-  { nome: 'Bolo de Coco', categoria: 'bolos' },
-  { nome: 'Bolo Bombom de Prestígio', categoria: 'bolos', arte: { massa: '#6B3F26', cobertura: '#4A2A1A', coco: true } },
-  { nome: 'Bolo Choconut', categoria: 'bolos', arte: { massa: '#6B3F26', coco: true } },
-  { nome: 'Bolo Caribe (Banana + Gotas de Chocolate)', categoria: 'bolos', arte: { massa: '#E2B866', gotas: '#4A2A1A' } },
-  { nome: 'Bolo de Banana com Canela', categoria: 'bolos' },
-  { nome: 'Bolo de Canela', categoria: 'bolos' },
-  { nome: 'Bolo de Café', categoria: 'bolos' },
-  { nome: 'Bolo de Café com Brigadeiro de Chocolate', categoria: 'bolos' },
-  { nome: 'Bolo de Amendoim', categoria: 'bolos' },
-  { nome: 'Bolo de Laranja com Geleia de Laranja', categoria: 'bolos' },
-  { nome: 'Bolo de Iogurte com Raspas de Limão', categoria: 'bolos' },
-  { nome: 'Bolo de Maçã com Castanhas', categoria: 'bolos' },
-  { nome: 'Bolo de Ferrero Rocher', categoria: 'bolos' },
-  { nome: 'Bolo de Mandioca', categoria: 'bolos', tags: ['Casa de Vó'] },
-
-  // ---------- Piscininha ----------
-  { nome: 'Piscininha de Cenoura com Brigadeiro de Chocolate', categoria: 'piscininha' },
-  { nome: 'Piscininha de Chocolate com Chocolate', categoria: 'piscininha' },
-  { nome: 'Piscininha de Chocolate ao Duo', categoria: 'piscininha', arte: { massa: '#6B3F26', cobertura: '#FFF4E0', mesclado: '#4A2A1A' } },
-  { nome: 'Piscininha de Chocolate com Brigadeiro de Ninho e Nutella', categoria: 'piscininha', arte: { massa: '#6B3F26', cobertura: '#FFF4E0', mesclado: '#5A3420' } },
-  { nome: 'Piscininha de Chocolate com Mousse de Maracujá', categoria: 'piscininha' },
-  { nome: 'Piscininha de Chocolate com Prestígio', categoria: 'piscininha' },
-  { nome: 'Piscininha de Ninho com Brigadeiro de Ninho', categoria: 'piscininha' },
-  { nome: 'Piscininha de Ninho com Brigadeiro de Ninho com Cookies', categoria: 'piscininha', arte: { massa: '#F3E3C3', cobertura: '#FFF4E0', gotas: '#5A3420' } },
-  { nome: 'Piscininha de Ninho com Brigadeiro de Ninho e Nutella', categoria: 'piscininha', arte: { massa: '#F3E3C3', cobertura: '#FFF4E0', mesclado: '#5A3420' } },
-  { nome: 'Piscininha de Ninho com Mousse de Maracujá', categoria: 'piscininha' },
-  { nome: 'Piscininha de Red Velvet com Brigadeiro de Ninho', categoria: 'piscininha' },
-  { nome: 'Piscininha Coração Red Velvet', categoria: 'piscininha', arte: { massa: '#B3261E', cobertura: '#FFF8EC' } },
-  { nome: 'Piscininha de Coco com Cobertura de Prestígio', categoria: 'piscininha' },
-  { nome: 'Piscininha Toalha Felpuda', categoria: 'piscininha' },
-  { nome: 'Piscininha de Banana com Doce de Leite', categoria: 'piscininha' },
-  { nome: 'Piscininha de Maçã com Doce de Leite', categoria: 'piscininha' },
-  { nome: 'Piscininha de Churros com Doce de Leite', categoria: 'piscininha' },
-  { nome: 'Piscininha de Iogurte com Mousse de Limão', categoria: 'piscininha' },
-  { nome: 'Piscininha de Broa de Milho com Curau', categoria: 'piscininha', arte: { massa: '#EBC867', cobertura: '#F6E2A0' } },
-
-  // ---------- Bolo no Pote ----------
-  { nome: 'Bolo no Pote de Chocolate', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Chocolate com Nutella', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Chocolate com Mousse de Maracujá', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Cenoura com Chocolate', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Café com Brigadeiro de Chocolate', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Ferrero Rocher', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Ninho com Nutella', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Ninho com Geleia de Morango', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Ninho com Mousse de Maracujá', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Ninho com Abacaxi', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Coco', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Toalha Felpuda', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Iogurte com Mousse de Limão', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Banoffee', categoria: 'pote' },
-  { nome: 'Bolo no Pote de Sensação', categoria: 'pote', arte: { massa: '#6B3F26', cobertura: '#E5677B' } },
-  { nome: 'Bolo no Pote Red Velvet', categoria: 'pote', arte: { massa: '#B3261E', cobertura: '#FFF8EC' } },
-  { nome: 'Bolo no Pote de Tiramisù', categoria: 'pote', arte: { massa: '#A87B5A', cobertura: '#F6EAD2' } },
-
-  // ---------- Molhadinhos ----------
-  { nome: 'Esponja de Chocolate', categoria: 'molhadinhos', arte: { massa: '#6B3F26', cobertura: '#4A2A1A' } },
-  { nome: 'Fofinho de Ninho', categoria: 'molhadinhos', arte: { massa: '#F3E3C3', cobertura: '#FFF4E0' } },
-  { nome: 'Toalha Felpuda', categoria: 'molhadinhos' },
-
-  // ---------- Tortas ----------
-  { nome: 'Torta Delícia de Abacaxi', categoria: 'tortas' },
-  { nome: 'Torta de Banoffee', categoria: 'tortas' },
-  { nome: 'Torta de Chocolate com Maracujá', categoria: 'tortas' },
-  { nome: 'Torta de Ferrero Rocher', categoria: 'tortas' },
-  { nome: 'Torta Nuvem de Ninho com Morango', categoria: 'tortas', arte: { massa: '#F3E3C3', cobertura: '#FFF8EC', morango: true } },
-  { nome: 'Torta Red Velvet', categoria: 'tortas', arte: { massa: '#B3261E', cobertura: '#FFF8EC' } },
-
-  // ---------- Broas ----------
-  { nome: 'Broa Mineira (Milho, Coco e Queijo)', categoria: 'broas', tags: ['Casa de Vó'] },
-  { nome: 'Broa de Fubá Fofinho', categoria: 'broas' },
-  { nome: 'Broa de Fubá com Queijo', categoria: 'broas' },
-  { nome: 'Broa de Fubá com Goiabada', categoria: 'broas' },
-  { nome: 'Broa de Milho com Queijo', categoria: 'broas' },
-  { nome: 'Broa de Coco e Erva-Doce', categoria: 'broas' },
-  { nome: 'Broa Romeu e Julieta', categoria: 'broas', arte: { massa: '#EBC867', cobertura: '#B23A48' } },
-
-  // ---------- Fit & Diet ----------
-  { nome: 'Bolo Fit de Banana', categoria: 'fit-diet', tags: ['Fit'] },
-  { nome: 'Bolo Fit de Maçã', categoria: 'fit-diet', tags: ['Fit'] },
-  { nome: 'Bolo Diet de Cenoura', categoria: 'fit-diet', tags: ['Diet'] },
-  { nome: 'Bolo Diet de Laranja', categoria: 'fit-diet', tags: ['Diet'] },
-  { nome: 'Bolo Diet de Pamonha', categoria: 'fit-diet', tags: ['Diet'] },
-  { nome: 'Broa de Fubá com Queijo (Diet)', categoria: 'fit-diet', tags: ['Diet'], arte: { forma: 'broa' } },
-
-  // ---------- Pudins ----------
-  { nome: 'Pudim Individual', categoria: 'pudins' },
-  { nome: 'Pudim Família', categoria: 'pudins' },
-];
-
-/* ------------------------------------------------------------------ */
-/* Daqui para baixo não é preciso editar para manutenção do conteúdo. */
-/* ------------------------------------------------------------------ */
+let categorias = [CATEGORIA_TODOS];
+let bolos = [];
 
 function requestedUnitId() {
   return new URLSearchParams(window.location.search).get('unidade') || '';
@@ -159,60 +23,6 @@ function normalize(text) {
   return (text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
-function slugify(text) {
-  return normalize(text).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-}
-
-/* ---------- Cores automáticas a partir do nome ---------- */
-// Ordem importa: termos mais específicos primeiro.
-const SABORES = [
-  ['red velvet', '#B3261E'],
-  ['brigadeiro de ninho', '#FFF4E0'],
-  ['brigadeiro colorido', '#FFF8EC'],
-  ['brigadeiro', '#4A2A1A'],
-  ['mousse de maracuja', '#F2B632'],
-  ['mousse de limao', '#E3E9B0'],
-  ['geleia de morango', '#D6455B'],
-  ['geleia de laranja', '#F29E2E'],
-  ['doce de leite', '#B9772E'],
-  ['nutella', '#5A3420'],
-  ['ferrero', '#7A4E2D'],
-  ['prestigio', '#F7F1E3'],
-  ['toalha felpuda', '#F7F1E3'],
-  ['chocolate', '#6B3F26'],
-  ['cafe', '#8A5A3B'],
-  ['cenoura', '#E8893A'],
-  ['ninho', '#F3E3C3'],
-  ['iogurte', '#F1E7C6'],
-  ['coco', '#F4ECDA'],
-  ['banoffee', '#C98A4B'],
-  ['banana', '#E2B866'],
-  ['laranja', '#F0B95A'],
-  ['limao', '#E3E9B0'],
-  ['maracuja', '#F2B632'],
-  ['abacaxi', '#F2D15C'],
-  ['morango', '#E5677B'],
-  ['churros', '#C98A4B'],
-  ['canela', '#C68E5B'],
-  ['amendoim', '#C9965A'],
-  ['maca', '#E3C089'],
-  ['mandioca', '#E8C98A'],
-  ['pamonha', '#EBC867'],
-  ['curau', '#F6E2A0'],
-  ['goiabada', '#B23A48'],
-  ['queijo', '#F6E2A0'],
-  ['erva-doce', '#EAD9A0'],
-  ['fuba', '#EBC867'],
-  ['milho', '#EBC867'],
-  ['pudim', '#F2D49B'],
-];
-
-function corDoTrecho(trecho) {
-  const t = normalize(trecho);
-  const achado = SABORES.find(([chave]) => t.includes(chave));
-  return achado ? achado[1] : null;
-}
-
 /** Mistura uma cor com branco (p > 0) ou com preto (p < 0). */
 function clarear(hex, p) {
   const n = parseInt(hex.slice(1), 16);
@@ -221,38 +31,10 @@ function clarear(hex, p) {
   return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
 }
 
-function arteAutomatica(bolo) {
-  const nome = bolo.nome.replace(/\(.*?\)/g, '');
-  const [base, ...resto] = nome.split(/\s+com\s+|\s+e\s+(?=brigadeiro|nutella)/i);
-  const topo = resto.join(' ');
-  const n = normalize(bolo.nome);
-  const arte = {
-    massa: corDoTrecho(base) || corDoTrecho(nome) || '#E9C46A',
-    cobertura: topo ? corDoTrecho(topo) : null,
-  };
-  if (/gotas|cookies/.test(n)) arte.gotas = '#4A2A1A';
-  if (/confete|colorido/.test(n)) arte.confeitos = true;
-  if (/prestigio|coco/.test(n) && arte.cobertura) arte.coco = true;
-  if (/toalha felpuda/.test(n)) Object.assign(arte, { massa: '#F1DCA7', cobertura: '#FFF8EC', coco: true });
-  if (/morango/.test(n)) arte.morango = true;
-  if (/castanha|amendoim|ferrero/.test(n)) arte.castanhas = true;
-  if (/pudim/.test(n)) arte.cobertura = '#9C4A14';
-  return { ...arte, ...(bolo.arte || {}) };
-}
-
-// Normaliza o catálogo: id, arte e fundo calculados uma vez só.
-bolos.forEach((b, i) => {
-  b.id = b.id || slugify(b.nome);
-  b.arte = arteAutomatica(b);
-  const corBase = b.arte.cobertura && !/^#FFF/i.test(b.arte.cobertura) ? b.arte.cobertura : b.arte.massa;
-  b.arte.fundo = b.arte.fundo || clarear(corBase, 0.78);
-  b.seed = i * 13 + 5;
-});
-
 const state = {
   categoria: 'todos',
   busca: '',
-  sacola: loadBag(), // { [id]: quantidade }
+  sacola: {}, // { [id]: quantidade }; restaurada de localStorage após carregar o catálogo
   unidadeId: requestedUnitId(),
 };
 let orderSubmitting = false;
@@ -276,8 +58,7 @@ function loadBag() {
     const valid = {};
     for (const [id, qtd] of Object.entries(raw)) {
       const bolo = bolos.find((b) => b.id === id);
-      if (bolo && typeof bolo.preco === 'number' && Number.isFinite(bolo.preco) && bolo.preco >= 0
-        && bolo.disponivel !== false && Number.isInteger(qtd) && qtd > 0) {
+      if (bolo && isValidPrice(bolo.preco) && bolo.disponivel !== false && Number.isInteger(qtd) && qtd > 0) {
         valid[id] = Math.min(qtd, 99);
       }
     }
@@ -315,220 +96,28 @@ function setQty(id, qtd) {
   renderBag();
 }
 
-/* ---------- Ilustrações (SVG) ---------- */
-function randomFrom(seed) {
-  let s = seed + 7;
-  return () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+/* ---------- Visual do produto ---------- */
+function categoriaDe(bolo) {
+  return categorias.find((c) => c.id === bolo.categoria);
 }
 
-const CORES_CONFEITOS = ['#E76F51', '#2A9D8F', '#E9C46A', '#F4A261', '#8E7DBE', '#4EA8DE', '#EF476F'];
-
-/** Granulado, coco ralado, castanhas e morangos espalhados numa elipse (cx, cy, rx, ry). */
-function decoracao(arte, rand, cx, cy, rx, ry) {
-  let out = '';
-  const ponto = () => {
-    const ang = rand() * Math.PI * 2;
-    const r = Math.sqrt(rand());
-    return [cx + Math.cos(ang) * rx * r, cy + Math.sin(ang) * ry * r];
-  };
-  const f = (v) => v.toFixed(1);
-  if (arte.confeitos) {
-    for (let i = 0; i < 26; i++) {
-      const [x, y] = ponto();
-      const cor = CORES_CONFEITOS[Math.floor(rand() * CORES_CONFEITOS.length)];
-      out += `<rect x="${f(x)}" y="${f(y)}" width="3.2" height="1.2" rx="0.6" fill="${cor}" transform="rotate(${Math.round(rand() * 180)} ${f(x)} ${f(y)})"/>`;
-    }
+/** Foto do produto ou, sem foto, o ícone da categoria sobre a cor dela. */
+function productVisual(bolo, { iconSize = 'h-10 w-10', frameSize = 'h-20 w-20' } = {}) {
+  if (bolo.imagem) {
+    return `<img src="${escapeHtml(bolo.imagem)}" alt="${escapeHtml(bolo.nome)}" loading="lazy" class="product-photo h-full w-full object-cover" />`;
   }
-  if (arte.coco) {
-    for (let i = 0; i < 22; i++) {
-      const [x, y] = ponto();
-      out += `<rect x="${f(x)}" y="${f(y)}" width="2.4" height="0.9" rx="0.4" fill="#FFFFFF" opacity="0.95" transform="rotate(${Math.round(rand() * 180)} ${f(x)} ${f(y)})"/>`;
-    }
-  }
-  if (arte.castanhas) {
-    for (let i = 0; i < 9; i++) {
-      const [x, y] = ponto();
-      out += `<ellipse cx="${f(x)}" cy="${f(y)}" rx="2" ry="1.3" fill="#9C6B3A"/>`;
-    }
-  }
-  if (arte.morango) {
-    for (let i = 0; i < 5; i++) {
-      const [x, y] = ponto();
-      out += `<path d="M${f(x)} ${f(y - 2.4)} c2.6 0 3.2 2.4 0 5 c-3.2-2.6-2.6-5 0-5z" fill="#D6455B"/><path d="M${f(x - 1)} ${f(y - 2.6)} h2" stroke="#4F8A5B" stroke-width="0.9" stroke-linecap="round"/>`;
-    }
-  }
-  return out;
-}
-
-function gotasNoCorpo(arte, rand, x0, x1, y0, y1) {
-  if (!arte.gotas) return '';
-  let out = '';
-  for (let i = 0; i < 16; i++) {
-    const x = x0 + rand() * (x1 - x0);
-    const y = y0 + rand() * (y1 - y0);
-    out += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(0.8 + rand() * 0.7).toFixed(1)}" fill="${arte.gotas}" opacity="0.85"/>`;
-  }
-  return out;
-}
-
-const VAPOR = `
-  <g class="steam" stroke="rgba(59,75,38,.32)" stroke-width="1.6" fill="none" stroke-linecap="round">
-    <path d="M57 26 c-3-4 3-6 0-10 c-2-3 1-5 0-7"/>
-    <path d="M64 25 c-2-3 2-5 0-8"/>
-  </g>`;
-
-function prato(y) {
-  return `<ellipse cx="60" cy="${y}" rx="50" ry="9" fill="#fff"/>
-          <ellipse cx="60" cy="${y - 2}" rx="50" ry="8" fill="#fff" stroke="rgba(59,75,38,.12)"/>`;
-}
-
-function sombra(id) {
-  return `<defs><linearGradient id="${id}" x1="0" x2="1">
-      <stop offset="0" stop-color="#000" stop-opacity="0.35"/>
-      <stop offset="0.35" stop-color="#000" stop-opacity="0"/>
-      <stop offset="0.75" stop-color="#000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000" stop-opacity="0.3"/>
-    </linearGradient></defs>`;
-}
-
-const CALDA_ESCORRIDA =
-  'M20 48 a40 10 0 0 1 80 0 v4 c0 2-2 3-3 3s-2-1-2-3c0 5-2 8-4 8s-3-3-3-6c0 3-2 5-3.5 5s-3-2-3-4c0 6-2 9-4 9s-3.5-3-3.5-8c0 3-2 4-3.5 4s-3-2-3-4c0 4-2 6-4 6s-3-3-3-6c0 4-2 7-4 7s-3.5-3-3.5-7c0 2-1.5 3-3 3s-3-1.5-3-4c0 4-2 6-3.5 6S30 61 30 57c0 2-1.5 3-3 3s-3-2-3-4c0 2-1 3-2 3s-2-1-2-3z';
-
-/** Bolo caseiro com furo no meio (forma de bolo mineiro), como na logo. */
-function svgBolo(arte, uid, rand) {
-  const altura = 26;
-  const base = 48 + altura;
-  const topo = arte.cobertura
-    ? `<path d="${CALDA_ESCORRIDA}" fill="${arte.cobertura}"/><ellipse cx="60" cy="46" rx="30" ry="5" fill="#fff" opacity="0.18"/>`
-    : `<ellipse cx="60" cy="48" rx="40" ry="10" fill="${arte.massa}"/><ellipse cx="60" cy="48" rx="40" ry="10" fill="#fff" opacity="0.16"/>`;
-  const mescla = arte.mesclado
-    ? `<path d="M20 60 q10 -6 20 0 t20 0 t20 0 t20 0 v6 q-10 6 -20 0 t-20 0 t-20 0 t-20 0z" fill="${arte.mesclado}" opacity="0.85"/>`
-    : '';
+  const categoria = categoriaDe(bolo);
   return `
-    ${VAPOR}
-    ${prato(base + 8)}
-    <path d="M20 48 v${altura} a40 10 0 0 0 80 0 v-${altura} z" fill="${arte.massa}"/>
-    ${mescla}
-    ${gotasNoCorpo(arte, rand, 24, 96, 56, base)}
-    <path d="M20 48 v${altura} a40 10 0 0 0 80 0 v-${altura} z" fill="url(#${uid})" opacity="0.35"/>
-    ${topo}
-    ${decoracao(arte, rand, 60, 48, 32, 7)}
-    <ellipse cx="60" cy="48" rx="8" ry="2.4" fill="rgba(61,40,20,.55)"/>
-    ${sombra(uid)}`;
+    <span class="flex h-full w-full items-center justify-center" aria-hidden="true">
+      <span class="flex ${frameSize} items-center justify-center rounded-full bg-white/75 shadow-sm" style="color:${categoria?.cor || COR_PADRAO}">
+        <i data-lucide="${escapeHtml(categoria?.icone || 'cake')}" class="${iconSize}"></i>
+      </span>
+    </span>`;
 }
 
-/** Bolo na forma retangular, afundado em cobertura. */
-function svgPiscininha(arte, uid, rand) {
-  const cob = arte.cobertura || arte.massa;
-  const mescla = arte.mesclado
-    ? `<path d="M30 45 q8 4 16 0 t16 0 t16 0 t16 0" stroke="${arte.mesclado}" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-       <path d="M24 51 q8 4 16 0 t16 0 t16 0 t16 0 t16 0" stroke="${arte.mesclado}" stroke-width="2.4" fill="none" stroke-linecap="round"/>`
-    : '';
-  return `
-    ${VAPOR}
-    <ellipse cx="60" cy="88" rx="52" ry="5" fill="rgba(59,75,38,.10)"/>
-    <path d="M10 56 L110 56 L104 85 L16 85 Z" fill="#E4EAEC"/>
-    <path d="M14 58 L106 58 L101 81 L19 81 Z" fill="${arte.massa}"/>
-    ${gotasNoCorpo(arte, rand, 22, 98, 64, 79)}
-    <path d="M14 58 L106 58 L101 81 L19 81 Z" fill="url(#${uid})" opacity="0.3"/>
-    <path d="M24 38 L96 38 L110 56 L10 56 Z" fill="#D7DFE2"/>
-    <path d="M27 40 L93 40 L105 55 L15 55 Z" fill="${cob}"/>
-    <path d="M27 40 L93 40 L97 45 L23 45 Z" fill="#fff" opacity="0.2"/>
-    ${mescla}
-    <path d="M14 58 q4 5 8 0 q4 6 9 0 q4 4 8 0 q4 7 9 0 q4 4 8 0 q4 6 9 0 q4 4 8 0 q4 6 9 0 q4 4 8 0 q4 5 8 0 q4 4 8 0 z" fill="${cob}"/>
-    ${decoracao(arte, rand, 60, 47, 36, 5)}
-    ${sombra(uid)}`;
-}
-
-/** Bolo no pote, em camadas. */
-function svgPote(arte, uid, rand) {
-  const cob = arte.cobertura || clarear(arte.massa, 0.55);
-  const camadas = [
-    [arte.massa, 74, 90], [cob, 66, 74], [arte.massa, 56, 66], [cob, 46, 56], [arte.massa, 38, 46],
-  ]
-    .map(([cor, y0, y1]) => `<rect x="30" y="${y0}" width="60" height="${y1 - y0}" fill="${cor}"/>`)
-    .join('');
-  return `
-    <ellipse cx="60" cy="88" rx="34" ry="5" fill="rgba(59,75,38,.12)"/>
-    <defs><clipPath id="${uid}-c"><path d="M35 34 L85 34 L80 86 Q60 90 40 86 Z"/></clipPath></defs>
-    <g clip-path="url(#${uid}-c)">
-      ${camadas}
-      <path d="M30 38 q5 5 10 0 q5 6 10 0 q5 5 10 0 q5 6 10 0 q5 5 10 0 q5 6 10 0 V30 H30z" fill="${cob}"/>
-      ${gotasNoCorpo(arte, rand, 40, 80, 58, 84)}
-      <rect x="30" y="30" width="60" height="60" fill="url(#${uid})" opacity="0.25"/>
-    </g>
-    <path d="M35 34 L85 34 L80 86 Q60 90 40 86 Z" fill="none" stroke="#fff" stroke-width="2" opacity="0.9"/>
-    <path d="M40 42 L38.8 80" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
-    <ellipse cx="60" cy="34" rx="25" ry="5" fill="${cob}"/>
-    ${decoracao(arte, rand, 60, 34, 20, 3)}
-    <ellipse cx="60" cy="34" rx="25" ry="5" fill="none" stroke="#fff" stroke-width="2"/>
-    <path d="M88 16 l-12 26" stroke="#C9A86A" stroke-width="3" stroke-linecap="round"/>
-    <ellipse cx="89.5" cy="13" rx="4" ry="5.5" fill="#DDBF84" transform="rotate(24 89.5 13)"/>
-    ${sombra(uid)}`;
-}
-
-/** Torta redonda baixa, com uma fatia em destaque. */
-function svgTorta(arte, uid, rand) {
-  const cob = arte.cobertura || arte.massa;
-  return `
-    ${prato(84)}
-    <path d="M16 56 v14 a44 11 0 0 0 88 0 v-14 z" fill="#D9A867"/>
-    <path d="M18 60 v8 a42 10 0 0 0 84 0 v-8 z" fill="${arte.massa}"/>
-    <path d="M16 56 v14 a44 11 0 0 0 88 0 v-14 z" fill="url(#${uid})" opacity="0.35"/>
-    <ellipse cx="60" cy="56" rx="44" ry="11" fill="${cob}"/>
-    <ellipse cx="60" cy="53" rx="32" ry="5" fill="#fff" opacity="0.16"/>
-    ${decoracao(arte, rand, 60, 55, 36, 7)}
-    <path d="M16 56 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0 q4 -3 8 0" fill="none" stroke="#D9A867" stroke-width="2.5" stroke-linecap="round"/>
-    ${sombra(uid)}`;
-}
-
-/** Três broas no prato. */
-function svgBroa(arte, uid) {
-  const cor = arte.massa;
-  const escura = clarear(cor, -0.25);
-  const broa = (cx, cy, s) => `
-    <path d="M${cx - 18 * s} ${cy + 6 * s} q0 -${20 * s} ${18 * s} -${20 * s} q${18 * s} 0 ${18 * s} ${20 * s} z" fill="${cor}"/>
-    <path d="M${cx - 18 * s} ${cy + 6 * s} q0 -${20 * s} ${18 * s} -${20 * s} q${18 * s} 0 ${18 * s} ${20 * s} z" fill="url(#${uid})" opacity="0.4"/>
-    <path d="M${cx - 18 * s} ${cy + 6 * s} q${18 * s} ${4 * s} ${36 * s} 0" stroke="${escura}" stroke-width="${1.5 * s}" fill="none"/>
-    <path d="M${cx - 8 * s} ${cy - 6 * s} l${4 * s} ${-3 * s} M${cx + 3 * s} ${cy - 8 * s} l${4 * s} ${2 * s} M${cx - 2 * s} ${cy} l${5 * s} ${-2 * s}" stroke="#fff" stroke-width="${1.2 * s}" stroke-linecap="round" opacity="0.6"/>
-    ${arte.cobertura ? `<ellipse cx="${cx}" cy="${cy - 9 * s}" rx="${6 * s}" ry="${2.6 * s}" fill="${arte.cobertura}"/>` : ''}`;
-  return `
-    ${VAPOR}
-    ${prato(84)}
-    ${broa(38, 70, 0.9)}
-    ${broa(82, 70, 0.9)}
-    ${broa(60, 76, 1.05)}
-    ${sombra(uid)}`;
-}
-
-/** Pudim com calda de caramelo. */
-function svgPudim(arte, uid) {
-  const calda = arte.cobertura || '#9C4A14';
-  return `
-    ${prato(84)}
-    <path d="M30 44 L90 44 L100 76 a40 8 0 0 1 -80 0 Z" fill="${arte.massa}"/>
-    <path d="M30 44 L90 44 L100 76 a40 8 0 0 1 -80 0 Z" fill="url(#${uid})" opacity="0.3"/>
-    <path d="M30 44 a30 7 0 0 1 60 0 v3 c0 2-2 3-3 3s-2-1-2-3c0 6-2 10-4 10s-3-4-3-8c0 3-2 5-3.5 5s-3-2-3-5c0 6-2 9-4 9s-3.5-3-3.5-8c0 3-2 4-3.5 4s-3-2-3-5c0 4-2 7-4 7s-3-3-3-7c0 2-1.5 3-3 3s-3-2-3-4z" fill="${calda}"/>
-    <ellipse cx="60" cy="43" rx="22" ry="4" fill="#fff" opacity="0.22"/>
-    <ellipse cx="60" cy="44" rx="6" ry="1.8" fill="rgba(80,30,5,.6)"/>
-    <path d="M22 79 q20 6 40 4 q20 -2 36 -5" stroke="${calda}" stroke-width="3" fill="none" opacity="0.7" stroke-linecap="round"/>
-    ${sombra(uid)}`;
-}
-
-function cakeSvg(bolo, sufixo = '') {
-  const arte = bolo.arte;
-  const forma = arte.forma || categorias.find((c) => c.id === bolo.categoria)?.forma || 'bolo';
-  const uid = `g-${bolo.id}${sufixo}`;
-  const rand = randomFrom(bolo.seed);
-  const desenhos = {
-    bolo: () => svgBolo(arte, uid, rand),
-    piscininha: () => svgPiscininha(arte, uid, rand),
-    pote: () => svgPote(arte, uid, rand),
-    torta: () => svgTorta(arte, uid, rand),
-    broa: () => svgBroa(arte, uid),
-    pudim: () => svgPudim(arte, uid),
-  };
-  return `<svg viewBox="0 0 120 100" class="cake-art h-full w-full" aria-hidden="true">${(desenhos[forma] || desenhos.bolo)()}</svg>`;
+function productBackground(bolo) {
+  const cor = categoriaDe(bolo)?.cor || COR_PADRAO;
+  return `linear-gradient(160deg, ${clarear(cor, 0.88)} 0%, ${clarear(cor, 0.72)} 100%)`;
 }
 
 /* ---------- Filtros ---------- */
@@ -550,7 +139,6 @@ function renderChips() {
 function filteredBolos() {
   const termo = normalize(state.busca);
   return bolos.filter((b) => {
-    if (typeof b.preco !== 'number' || !Number.isFinite(b.preco) || b.preco < 0) return false;
     if (state.categoria !== 'todos' && b.categoria !== state.categoria) return false;
     if (!termo) return true;
     const cat = categorias.find((c) => c.id === b.categoria);
@@ -586,18 +174,15 @@ function actionHtml(bolo) {
 }
 
 function cardHtml(bolo, index) {
-  const categoria = categorias.find((c) => c.id === bolo.categoria);
-  const visual = bolo.imagem
-    ? `<img src="${escapeHtml(bolo.imagem)}" alt="${escapeHtml(bolo.nome)}" loading="lazy" class="cake-art h-full w-full object-cover" />`
-    : `<div class="flex h-full w-full items-end justify-center px-8 pt-2">${cakeSvg(bolo)}</div>`;
+  const categoria = categoriaDe(bolo);
   const tags = (bolo.tags || [])
     .map((t) => `<span class="rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-bold text-bolaria-oliveDark shadow-sm">${escapeHtml(t)}</span>`)
     .join('');
 
   return `
-    <article class="menu-card fade-in-up flex flex-col overflow-hidden rounded-3xl bg-white ring-1 ring-black/5" style="--accent:${categoria?.cor || '#688048'};animation-delay:${Math.min(index, 8) * 0.04}s">
-      <div class="relative aspect-[4/3] overflow-hidden" style="background:radial-gradient(90% 70% at 50% 85%, ${bolo.arte.fundo} 0%, transparent 70%), linear-gradient(160deg, ${clarear(categoria?.cor || '#688048', 0.88)} 0%, ${clarear(categoria?.cor || '#688048', 0.72)} 100%)">
-        ${visual}
+    <article class="menu-card fade-in-up flex flex-col overflow-hidden rounded-3xl bg-white ring-1 ring-black/5" style="--accent:${categoria?.cor || COR_PADRAO};animation-delay:${Math.min(index, 8) * 0.04}s">
+      <div class="relative aspect-[4/3] overflow-hidden" style="background:${productBackground(bolo)}">
+        ${productVisual(bolo)}
         <div class="absolute left-3 top-3 flex flex-wrap gap-1.5">${tags}</div>
       </div>
       <div class="card-accent h-1 w-full"></div>
@@ -735,77 +320,42 @@ function setupDeliveryOption() {
   updateDeliveryFields();
 }
 
+function showMenuStatus(message) {
+  const status = $('#menu-status');
+  status.textContent = message;
+  status.classList.toggle('hidden', !message);
+}
+
+function isValidPrice(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/** Carrega o catálogo da API. Em falha, mostra o aviso sem apagar a sacola salva. */
 async function loadRemoteMenu() {
   const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
-  const status = $('#menu-status');
   if (!apiUrl) {
-    categorias = [{ id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' }];
-    bolos = [];
-    state.sacola = {};
-    saveBag();
-    status.textContent = 'Configure o cardápio para esta página. Produtos sem preço não são exibidos.';
-    status.classList.remove('hidden');
+    showMenuStatus('O endereço do cardápio não está configurado.');
     return;
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const response = await fetch(`${apiUrl}/api/menu`, { signal: controller.signal });
     if (!response.ok) throw new Error(`O servidor respondeu ${response.status}.`);
     const menu = await response.json();
-    if (Array.isArray(menu.units)) unidades = menu.units;
     if (!Array.isArray(menu.categories) || !Array.isArray(menu.products)) {
       throw new Error('O servidor retornou um cardápio inválido.');
     }
-    if (!menu.products.length) {
-      categorias = [
-        { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
-        ...menu.categories,
-      ];
-      bolos = [];
-      state.sacola = {};
-      saveBag();
-      status.textContent = 'O cardápio está sendo preparado. Nenhum produto sem preço será exibido.';
-      status.classList.remove('hidden');
-      return;
-    }
-
-    categorias = [
-      { id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' },
-      ...menu.categories,
-    ];
-    const pricedProducts = menu.products.filter((product) =>
-      typeof product.preco === 'number' && Number.isFinite(product.preco) && product.preco >= 0);
-    bolos = pricedProducts.map((product, index) => {
-      const normalized = {
-        ...product,
-        arte: arteAutomatica({
-          nome: product.nome,
-          categoria: product.categoria,
-          arte: product.arte || {},
-        }),
-        seed: index * 13 + 5,
-      };
-      const corBase = normalized.arte.cobertura && !/^#FFF/i.test(normalized.arte.cobertura)
-        ? normalized.arte.cobertura
-        : normalized.arte.massa;
-      normalized.arte.fundo = normalized.arte.fundo || clarear(corBase, 0.78);
-      return normalized;
-    });
+    if (Array.isArray(menu.units)) unidades = menu.units;
+    categorias = [CATEGORIA_TODOS, ...menu.categories];
+    bolos = menu.products.filter((product) => isValidPrice(product.preco));
     state.sacola = loadBag();
-    if (pricedProducts.length < menu.products.length) {
-      status.textContent = 'Produtos sem preço cadastrado não são exibidos no cardápio.';
-      status.classList.remove('hidden');
-    }
+    saveBag();
+    if (!bolos.length) showMenuStatus('O cardápio está sendo preparado. Volte em instantes!');
   } catch (error) {
     console.error('Não foi possível carregar o cardápio atualizado.', error);
-    categorias = [{ id: 'todos', nome: 'Todos', icone: 'layout-grid', cor: '#3B4B26' }];
-    bolos = [];
-    state.sacola = {};
-    saveBag();
-    status.textContent = 'Não foi possível carregar o cardápio. Produtos sem preço cadastrado não são exibidos.';
-    status.classList.remove('hidden');
+    showMenuStatus('Não foi possível carregar o cardápio. Verifique sua conexão e recarregue a página.');
   } finally {
     clearTimeout(timeout);
   }
@@ -851,8 +401,8 @@ function renderBag() {
         const cat = categorias.find((c) => c.id === b.categoria);
         return `
           <li class="flex items-center gap-3 rounded-2xl bg-white p-3 ring-1 ring-black/5">
-            <span class="h-14 w-14 shrink-0 overflow-hidden rounded-xl" style="background:${b.arte.fundo}">
-              ${b.imagem ? `<img src="${escapeHtml(b.imagem)}" alt="" class="h-full w-full object-cover" />` : `<span class="flex h-full w-full items-end px-1">${cakeSvg(b, '-sacola')}</span>`}
+            <span class="h-14 w-14 shrink-0 overflow-hidden rounded-xl" style="background:${productBackground(b)}">
+              ${productVisual(b, { iconSize: 'h-5 w-5', frameSize: 'h-9 w-9' })}
             </span>
             <div class="min-w-0 flex-1">
               <p class="line-clamp-2 font-serif font-semibold leading-tight text-bolaria-oliveDark">${escapeHtml(b.nome)}</p>
@@ -1089,8 +639,8 @@ async function submitOrder() {
 /* ---------- Inicialização ---------- */
 document.addEventListener('DOMContentLoaded', async () => {
   if (!$('#grid')) return;
-  const param = new URLSearchParams(window.location.search).get('categoria');
-  if (param && categorias.some((c) => c.id === param)) state.categoria = param;
+  // Validada depois que as categorias chegam da API.
+  state.categoria = new URLSearchParams(window.location.search).get('categoria') || 'todos';
 
   $('#year').textContent = new Date().getFullYear();
   await loadRemoteMenu();

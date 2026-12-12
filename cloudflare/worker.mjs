@@ -4,6 +4,7 @@ import {
   MAX_BACKUP_ARCHIVE_BYTES,
   readBackupZip,
 } from './backup-archive.mjs';
+import { createOrderReceiptPdf } from './order-receipt.mjs';
 
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -15,6 +16,7 @@ const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
 const ORDER_REQUEST_LIMIT = 30;
 const MAX_ORDER_BODY_BYTES = 16 * 1024;
 const MAX_ORDER_ITEMS = 50;
+const ORDER_RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RESERVED_UNIT_SLUGS = new Set([
   'api', 'assets', 'cardapio', 'css', 'favicon', 'index', 'linktree', 'media', 'pages', 'script', 'src',
 ]);
@@ -30,8 +32,8 @@ class GoogleAuthError extends Error {
 let googleSigningKeys;
 let googleSigningKeysExpiresAt = 0;
 
-function responseJson(data, status, origin) {
-  const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8' });
+function responseJson(data, status, origin, extraHeaders = {}) {
+  const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
   addCorsHeaders(headers, origin);
   return new Response(JSON.stringify(data), { status, headers });
 }
@@ -94,6 +96,41 @@ async function createSession(sub, secret) {
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
   }));
   return `${payload}.${base64UrlEncode(await signature(payload, secret))}`;
+}
+
+async function createOrderReceiptToken(orderId, secret, issuedAt = Date.now()) {
+  const expiresAt = issuedAt + ORDER_RECEIPT_TTL_MS;
+  const payload = base64UrlEncode(JSON.stringify({ scope: 'order-receipt', orderId, issuedAt, expiresAt }));
+  return { token: `${payload}.${base64UrlEncode(await signature(payload, secret))}`, expiresAt };
+}
+
+/** Retorna 'valid', 'expired' ou 'invalid'. A assinatura é conferida com verify (tempo constante). */
+async function verifyOrderReceiptToken(token, orderId, secret, now = Date.now()) {
+  if (!secret || typeof token !== 'string' || token.length > 2048) return 'invalid';
+  const [payload, encodedSignature, extra] = token.split('.');
+  if (!payload || !encodedSignature || extra) return 'invalid';
+  let claims;
+  let signed;
+  try {
+    claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(payload)));
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    signed = await crypto.subtle.verify('HMAC', key, base64UrlDecode(encodedSignature), new TextEncoder().encode(payload));
+  } catch {
+    return 'invalid';
+  }
+  if (!signed || claims.scope !== 'order-receipt' || claims.orderId !== orderId
+    || !Number.isSafeInteger(claims.issuedAt) || claims.issuedAt > now + 60_000
+    || !Number.isSafeInteger(claims.expiresAt) || claims.expiresAt <= claims.issuedAt
+    || claims.expiresAt > claims.issuedAt + ORDER_RECEIPT_TTL_MS) {
+    return 'invalid';
+  }
+  return claims.expiresAt <= now ? 'expired' : 'valid';
 }
 
 function isValidEmail(email) {
@@ -280,9 +317,7 @@ function parseTags(value) {
 
 function productForClient(row, apiOrigin) {
   let tags = [];
-  let art = {};
   try { tags = JSON.parse(row.tags || '[]'); } catch { console.error('Invalid product tags JSON', row.id); }
-  try { art = JSON.parse(row.art || '{}'); } catch { console.error('Invalid product art JSON', row.id); }
   const imageName = typeof row.image_key === 'string' && row.image_key.startsWith('products/')
     ? row.image_key.slice('products/'.length)
     : '';
@@ -296,7 +331,6 @@ function productForClient(row, apiOrigin) {
     imagem: imageName ? `${apiOrigin}/media/${encodeURIComponent(imageName)}` : '',
     imageKey: row.image_key || '',
     disponivel: row.available === 1,
-    arte: art,
   };
 }
 
@@ -311,7 +345,6 @@ async function getMenu(env, apiOrigin) {
       id: row.id,
       nome: row.name,
       icone: row.icon,
-      forma: row.shape,
       cor: row.color,
       descricao: row.description,
     })),
@@ -999,6 +1032,23 @@ async function handleAdmin(request, env, url, origin) {
     }, 200, origin);
   }
 
+  const orderReceiptLinkMatch = url.pathname.match(/^\/api\/admin\/orders\/([a-f0-9-]{36})\/receipt-link$/i);
+  if (orderReceiptLinkMatch && request.method === 'POST') {
+    const orderId = orderReceiptLinkMatch[1];
+    const order = await env.DB.prepare('SELECT status FROM orders WHERE id = ?').bind(orderId).first();
+    if (!order) return responseJson({ error: 'Pedido não encontrado.' }, 404, origin);
+    if (order.status !== 'approved') {
+      return responseJson({ error: 'O PDF só pode ser gerado para pedidos aprovados.' }, 409, origin);
+    }
+    const { token, expiresAt } = await createOrderReceiptToken(orderId, secret);
+    const receiptUrl = new URL(`/api/order-receipts/${orderId}.pdf`, url.origin);
+    receiptUrl.searchParams.set('token', token);
+    return responseJson({ url: receiptUrl.toString(), expiresAt }, 201, origin, {
+      'Cache-Control': 'private, no-store, max-age=0',
+      'Referrer-Policy': 'no-referrer',
+    });
+  }
+
   const orderActionMatch = url.pathname.match(/^\/api\/admin\/orders\/([a-f0-9-]{36})\/(approve|reject|cancel)$/i);
   if (orderActionMatch && request.method === 'POST') {
     const [, orderId, rawAction] = orderActionMatch;
@@ -1214,75 +1264,6 @@ async function handleAdmin(request, env, url, origin) {
     }
   }
 
-  if (url.pathname === '/api/admin/seed' && request.method === 'POST') {
-    const body = await readJson(request);
-    if (!body || !Array.isArray(body.categories) || !Array.isArray(body.products)
-      || !body.categories.length || !body.products.length
-      || body.categories.length > 30 || body.products.length > 500) {
-      return responseJson({ error: 'Catálogo inicial inválido.' }, 400, origin);
-    }
-    const alreadySeeded = await env.DB.prepare(
-      'SELECT value FROM admin_settings WHERE key = ?',
-    ).bind('default_catalog_imported').first();
-    if (alreadySeeded) {
-      return responseJson({ ok: true, imported: 0, alreadyImported: true }, 200, origin);
-    }
-
-    const categories = body.categories.filter((category) => category?.id !== 'todos');
-    if (categories.some((category) => !category || !validCategoryId(category.id)
-      || typeof category.nome !== 'string' || !category.nome.trim() || category.nome.length > 80)) {
-      return responseJson({ error: 'Uma ou mais categorias padrão são inválidas.' }, 400, origin);
-    }
-    const categoryIds = new Set(categories.map((category) => category.id));
-    if (categoryIds.size !== categories.length || body.products.some((product) =>
-      !product || typeof product.nome !== 'string' || !product.nome.trim()
-      || product.nome.length > 120 || !categoryIds.has(product.categoria)
-      || typeof product.preco !== 'number' || !Number.isFinite(product.preco)
-      || product.preco < 0 || product.preco > 100000)) {
-      return responseJson({ error: 'Os produtos precisam ter nome, categoria e preço válido.' }, 400, origin);
-    }
-
-    const statements = categories.map((category, index) => env.DB.prepare(
-      'INSERT INTO categories (id, name, icon, shape, color, description, position) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
-    ).bind(
-      category.id,
-      String(category.nome || '').trim().slice(0, 80),
-      categoryIcon(category.icone),
-      categoryShape(category.forma),
-      /^#[0-9a-f]{6}$/i.test(category.cor) ? category.cor : '#688048',
-      String(category.descricao || '').slice(0, 300),
-      index,
-    ));
-    for (const [index, product] of body.products.entries()) {
-      statements.push(env.DB.prepare(
-        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM categories WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM products WHERE category_id = ? AND lower(name) = lower(?))',
-      ).bind(
-        crypto.randomUUID(),
-        product.categoria,
-        product.nome.trim().slice(0, 120),
-        String(product.descricao || '').slice(0, 500),
-        JSON.stringify(parseTags(product.tags)),
-        Math.round(product.preco * 100),
-        null,
-        '',
-        product.disponivel === false ? 0 : 1,
-        index,
-        JSON.stringify(product.arte || {}),
-        product.categoria,
-        product.categoria,
-        product.nome.trim(),
-      ));
-    }
-    statements.push(env.DB.prepare(
-      'INSERT INTO admin_settings (key, value) VALUES (?, ?)',
-    ).bind('default_catalog_imported', '1'));
-    const results = await env.DB.batch(statements);
-    const imported = (results || [])
-      .slice(categories.length, categories.length + body.products.length)
-      .reduce((count, result) => count + (result.meta?.changes || 0), 0);
-    return responseJson({ ok: true, imported, alreadyImported: false }, 201, origin);
-  }
-
   if (url.pathname === '/api/admin/units' && request.method === 'POST') {
     const body = await readJson(request);
     if (!body || typeof body.nome !== 'string' || !body.nome.trim() || body.nome.length > 80) {
@@ -1396,7 +1377,7 @@ async function handleAdmin(request, env, url, origin) {
       '',
       body.disponivel === false ? 0 : 1,
       body.categoria,
-      JSON.stringify(body.arte || {}),
+      '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
     ).run();
     return responseJson({ id }, 201, origin);
   }
@@ -1432,7 +1413,7 @@ async function handleAdmin(request, env, url, origin) {
       body.imageKey || null,
       '',
       body.disponivel === false ? 0 : 1,
-      JSON.stringify(body.arte || {}),
+      '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
       productMatch[1],
     ).run();
     if (current.image_key && current.image_key !== body.imageKey) await env.IMAGES.delete(current.image_key);
@@ -1494,6 +1475,42 @@ async function handleAdmin(request, env, url, origin) {
   return responseJson({ error: 'Rota administrativa não encontrada.' }, 404, origin);
 }
 
+const NO_STORE = { 'Cache-Control': 'private, no-store, max-age=0' };
+
+async function handleOrderReceipt(env, url, origin, orderId) {
+  const tokenResult = await verifyOrderReceiptToken(url.searchParams.get('token'), orderId, sessionSecret(env, url));
+  if (tokenResult === 'expired') return responseJson({ error: 'Este link do PDF expirou.' }, 410, origin, NO_STORE);
+  if (tokenResult !== 'valid') return responseJson({ error: 'O link do PDF é inválido.' }, 404, origin, NO_STORE);
+
+  const order = await env.DB.prepare(
+    `SELECT orders.*, units.name AS unit_name
+     FROM orders JOIN units ON units.id = orders.unit_id
+     WHERE orders.id = ?`,
+  ).bind(orderId).first();
+  if (!order || order.status !== 'approved') {
+    return responseJson({ error: 'O PDF não está mais disponível para este pedido.' }, 410, origin, NO_STORE);
+  }
+  let items;
+  try {
+    items = JSON.parse(order.items);
+  } catch (error) {
+    console.error('Invalid order items JSON while generating receipt', order.id, error);
+    throw new Error('Não foi possível ler os itens do pedido aprovado.');
+  }
+  if (!Array.isArray(items)) throw new Error('Os itens do pedido aprovado estão inválidos.');
+
+  const headers = new Headers({
+    ...NO_STORE,
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename="pedido-${order.id.slice(0, 8)}.pdf"`,
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+  });
+  addCorsHeaders(headers, origin);
+  return new Response(createOrderReceiptPdf({ ...order, items }), { status: 200, headers });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin');
@@ -1516,6 +1533,10 @@ export default {
 
       if (url.pathname === '/api/orders' && request.method === 'POST') {
         return await handleCreateOrder(request, env, origin, url);
+      }
+      const orderReceiptMatch = url.pathname.match(/^\/api\/order-receipts\/([a-f0-9-]{36})\.pdf$/i);
+      if (orderReceiptMatch && request.method === 'GET') {
+        return await handleOrderReceipt(env, url, origin, orderReceiptMatch[1]);
       }
 
       if (url.pathname === '/api/auth/google/config' && request.method === 'GET') {

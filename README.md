@@ -4,7 +4,7 @@
 
 Cada loja é criada no painel e acessada pelo slug escolhido (`/<slug>`). A raiz lista somente lojas existentes; não há lojas padrão. Todas compartilham o catálogo, enquanto WhatsApp, localização, Instagram, Facebook, 99, iFood, Yooga e botões personalizados são configurados por loja. O Linktree usa um único template e passa a loja escolhida ao cardápio, sem seletor adicional.
 
-O painel gerencia lojas, catálogo e disponibilidade. O cardápio inclui busca, filtros, fotos, sacola e subtotal. Botões públicos sem URL ficam ocultos.
+O painel gerencia lojas, catálogo e disponibilidade. O cardápio é carregado somente do cadastro (`/api/menu`) e inclui busca, filtros, fotos, sacola e subtotal; produtos sem foto mostram o ícone e a cor da categoria. Botões públicos sem URL ficam ocultos.
 
 ## Pedidos e entrega
 
@@ -14,7 +14,8 @@ O painel gerencia lojas, catálogo e disponibilidade. O cardápio inclui busca, 
 - Telefone é opcional em pedidos imediatos. Agendamento e a obrigatoriedade condicional do telefone ainda não foram implementados.
 - O cliente precisa revisar e enviar a mensagem inicial; o navegador não consegue confirmar o envio.
 - A tela administrativa de pendentes/histórico permite aprovar, rejeitar ou cancelar por ação humana autenticada. Na aprovação de entrega, o painel exige registrar o frete combinado em reais (inclusive R$ 0,00); para retirada não há frete. A confirmação fica preparada para revisão e envio manual, nunca é enviada automaticamente.
-- PDF térmico, agendamento, pagamento e Google Agenda continuam como etapas futuras.
+- Pedido aprovado pode gerar um PDF térmico de 80 mm com link assinado válido por 7 dias (sem armazenamento extra). Cancelar o pedido invalida o link.
+- Agendamento, pagamento e Google Agenda continuam como etapas futuras (veja o plano em [AGENTS.md](./AGENTS.md)).
 
 **Não configure faturamento nem chaves de Maps.** As migrations `0009_orders_and_delivery.sql` e `0010_order_decisions.sql` foram aplicadas ao D1 remoto; o fluxo público e o painel administrativo de pedidos estão publicados. Novas migrations remotas e publicações exigem confirmação explícita do banco e do impacto.
 
@@ -37,13 +38,14 @@ npm test
 npm run deploy:worker
 ```
 
-Testes usam `node --test`. `npm run db:migrate:remote` aplica migrations remotas: use somente quando houver migration pendente e após confirmar conta, banco e impacto. Um push para `main` não publica o Worker.
+Testes usam `node --test`. `npm run deploy:worker` só publica com a árvore git limpa: faça commit e push antes. `npm run db:migrate:remote` aplica migrations remotas: use somente quando houver migration pendente e após confirmar conta, banco e impacto. Um push para `main` não publica o Worker.
 
 O Worker `link-tree-cleia` usa o domínio `https://cleia.camutze.com`, D1 e R2 `la-bolaria-cardapio`; confira IDs e bindings em [wrangler.toml](./wrangler.toml). Para outro domínio, adicione a zona e o Custom Domain na Cloudflare, atualize `ALLOWED_ORIGINS` no arquivo e no Worker, autorize a origem no OAuth e teste `/`, `/<slug>`, `/pages/admin` e `/api/menu`. Mantenha o domínio atual ativo durante a transição.
 
 ## Arquivos principais
 
 - [cloudflare/worker.mjs](./cloudflare/worker.mjs) — API, autenticação e backups.
+- [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) — PDF térmico dos pedidos aprovados.
 - [cloudflare/migrations/](./cloudflare/migrations/) — schema D1.
 - [pages/stores.html](./pages/stores.html), [script/stores.js](./script/stores.js) — raiz e seletor de lojas.
 - [linktree.html](./linktree.html), [script/links.js](./script/links.js) — template público e links.

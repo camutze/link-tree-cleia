@@ -4,10 +4,8 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import worker from '../cloudflare/worker.mjs';
 
 class MockDatabase {
-  constructor(recentLoginAttempts = 0, catalogCounts = { products: 0, categories: 0 }, defaultSeeded = false) {
+  constructor(recentLoginAttempts = 0) {
     this.recentLoginAttempts = recentLoginAttempts;
-    this.catalogCounts = catalogCounts;
-    this.defaultSeeded = defaultSeeded;
     this.batchLength = 0;
     this.units = [];
     this.categories = [];
@@ -61,6 +59,11 @@ class MockDatabase {
         if (query.includes('FROM units WHERE id = ?')) {
           return database.units.find((unit) => unit.id === values[0]) || null;
         }
+        if (query.includes('FROM orders JOIN units') && query.includes('WHERE orders.id = ?')) {
+          const order = database.orders.find((item) => item.id === values[0]);
+          const unit = order && database.units.find((item) => item.id === order.unit_id);
+          return order && unit ? { ...order, unit_name: unit.name } : null;
+        }
         if (query.includes('FROM orders WHERE id = ?')) {
           const order = database.orders.find((item) => item.id === values[0]);
           return order ? {
@@ -96,8 +99,6 @@ class MockDatabase {
           };
         }
         if (query.includes('FROM admin_google_account')) return database.linkedGoogleAdmin;
-        if (query.includes('admin_settings')) return database.defaultSeeded ? { value: '1' } : null;
-        if (query.includes('AS products')) return database.catalogCounts;
         return null;
       },
       async run() {
@@ -179,7 +180,6 @@ class MockDatabase {
     this.batchLength = statements.length;
     this.batchStatements = statements;
     this.batchQueries = statements.map((statement) => statement.query);
-    this.defaultSeeded = true;
     return statements.map((statement) => {
       const { query } = statement;
       const values = statement.boundValues;
@@ -723,6 +723,74 @@ test('admin can reject pending orders and cancel active orders only', async () =
   assert.equal((await action('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'reject')).status, 404);
 });
 
+test('approved orders get an expiring signed PDF link that rejects tampering', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja Centro' });
+  const approved = makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', status: 'approved' });
+  approved.delivery_fee_cents = 875;
+  const pending = makeOrderRecord({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+  env.DB.orders.push(approved, pending);
+  const requestLink = (id, token) => worker.fetch(new Request(
+    `https://api.example.workers.dev/api/admin/orders/${id}/receipt-link`,
+    { method: 'POST', headers: { Origin: origin, ...(token ? { Authorization: `Bearer ${token}` } : {}) } },
+  ), env);
+  const openPdf = (url) => worker.fetch(new Request(url), env);
+
+  assert.equal((await requestLink(approved.id)).status, 401);
+  const token = await login(env);
+  assert.equal((await requestLink(pending.id, token)).status, 409);
+  assert.equal((await requestLink('cccccccc-cccc-4ccc-8ccc-cccccccccccc', token)).status, 404);
+
+  const before = Date.now();
+  const response = await requestLink(approved.id, token);
+  assert.equal(response.status, 201);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store, max-age=0');
+  const { url, expiresAt } = await response.json();
+  const receiptUrl = new URL(url);
+  assert.equal(receiptUrl.pathname, `/api/order-receipts/${approved.id}.pdf`);
+  assert.ok(expiresAt >= before + 7 * 24 * 60 * 60 * 1000 && expiresAt <= Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+  const pdf = await openPdf(url);
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get('Content-Type'), 'application/pdf');
+  assert.equal(pdf.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  const body = new TextDecoder('latin1').decode(await pdf.arrayBuffer());
+  assert.ok(body.startsWith('%PDF-1.4'));
+  assert.ok(body.trimEnd().endsWith('%%EOF'));
+  assert.match(body, /\/MediaBox \[0 0 226\.77 /);
+
+  // Token de outro pedido, token adulterado e segredo diferente são rejeitados.
+  const otherOrderUrl = new URL(url);
+  otherOrderUrl.pathname = `/api/order-receipts/${pending.id}.pdf`;
+  assert.equal((await openPdf(otherOrderUrl)).status, 404);
+  const tampered = new URL(url);
+  tampered.searchParams.set('token', `${tampered.searchParams.get('token')}x`);
+  assert.equal((await openPdf(tampered)).status, 404);
+  assert.equal((await openPdf(new URL(`/api/order-receipts/${approved.id}.pdf`, url))).status, 404);
+  const otherSecretEnv = createEnv({ SESSION_SECRET: 'another-secret-with-enough-entropy-654321' });
+  otherSecretEnv.DB = env.DB;
+  assert.equal((await worker.fetch(new Request(url), otherSecretEnv)).status, 404);
+
+  // Pedido cancelado depois de gerar o link deixa de ter PDF.
+  approved.status = 'cancelled';
+  assert.equal((await openPdf(url)).status, 410);
+});
+
+test('expired PDF links answer 410', async (t) => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja' });
+  const approved = makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', status: 'approved' });
+  env.DB.orders.push(approved);
+  const token = await login(env);
+  const response = await worker.fetch(new Request(
+    `https://api.example.workers.dev/api/admin/orders/${approved.id}/receipt-link`,
+    { method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${token}` } },
+  ), env);
+  const { url, expiresAt } = await response.json();
+  t.mock.method(Date, 'now', () => expiresAt + 1);
+  assert.equal((await worker.fetch(new Request(url), env)).status, 410);
+});
+
 test('admin can create stores with unique public slugs', async () => {
   const env = createEnv();
   const token = await login(env);
@@ -1041,72 +1109,6 @@ test('admin imports ZIP backups in chunks and keeps restored images after replac
   assert.equal(incomplete.status, 400);
   assert.equal(env.DB.batchLength, 11);
   assert.deepEqual([...images.objects.keys()], [restoredProduct.image_key]);
-});
-
-test('empty catalogs can be initialized with products and categories', async () => {
-  const env = createEnv();
-  const token = await login(env);
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/seed', {
-    method: 'POST',
-    headers: {
-      Origin: origin,
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      categories: [{ id: 'bolos', nome: 'Bolos', icone: 'cake', cor: '#688048' }],
-      products: [{ nome: 'Bolo de Cenoura', categoria: 'bolos', preco: 0 }],
-    }),
-  }), env);
-
-  assert.equal(response.status, 201);
-  assert.deepEqual(await response.json(), { ok: true, imported: 1, alreadyImported: false });
-  assert.equal(env.DB.batchLength, 3);
-});
-
-test('priced catalog seed runs only once on a partially populated database', async () => {
-  const env = createEnv({ DB: new MockDatabase(0, { products: 1, categories: 1 }) });
-  const token = await login(env);
-  const request = () => worker.fetch(new Request('https://api.example.workers.dev/api/admin/seed', {
-      method: 'POST',
-      headers: {
-        Origin: origin,
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        categories: [{ id: 'bolos', nome: 'Bolos' }],
-        products: [{ nome: 'Bolo de Cenoura', categoria: 'bolos', preco: 0 }],
-      }),
-    }), env);
-
-  const imported = await request();
-  assert.equal(imported.status, 201);
-  assert.deepEqual(await imported.json(), { ok: true, imported: 1, alreadyImported: false });
-  const repeated = await request();
-  assert.equal(repeated.status, 200);
-  assert.deepEqual(await repeated.json(), { ok: true, imported: 0, alreadyImported: true });
-  assert.equal(env.DB.batchLength, 3);
-});
-
-test('catalog seed rejects products without a price', async () => {
-  const env = createEnv();
-  const token = await login(env);
-  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/seed', {
-    method: 'POST',
-    headers: {
-      Origin: origin,
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      categories: [{ id: 'bolos', nome: 'Bolos' }],
-      products: [{ nome: 'Bolo de Cenoura', categoria: 'bolos' }],
-    }),
-  }), env);
-
-  assert.equal(response.status, 400);
-  assert.equal(env.DB.batchLength, 0);
 });
 
 test('unit settings update WhatsApp and links while validating HTTPS URLs', async () => {
