@@ -44,7 +44,29 @@ Plano completo, com decisões sugeridas, modelo de dados, API, telas, fases e te
 5. [ ] Fase 4 — Botão “Adicionar ao Google Agenda” (sem configuração).
 6. [ ] Fase 5 (opcional) — Sincronização automática com o Google Agenda (OAuth).
 
-## 3. Domínio próprio (bloqueada até a compra)
+## 3. Motoboys e rotas (futuro, pedido em 12/12/2026; G)
+
+Ideia da loja: uma aba **Motoboys** para cadastrar nome e WhatsApp de cada motoboy. Ao **aprovar** um pedido de entrega, o painel pergunta para qual motoboy vai; depois, organizar as rotas do dia.
+
+**Perguntas para decidir antes de codar**
+- Motoboy é de uma loja ou atende todas?
+- Dá para trocar o motoboy depois de aprovado? E aprovar sem motoboy e definir depois?
+- O motoboy recebe uma taxa por entrega que deve aparecer no fechamento de caixa ou no CSV?
+- O motoboy recebe a mensagem pelo WhatsApp (clicando num botão no painel) ou só pelo PDF impresso?
+
+**Esboço técnico**
+1. [ ] Migration: tabela `couriers` (`id`, `name`, `whatsapp`, `active`, `unit_id` opcional, `position`) e coluna `orders.courier_id` (`REFERENCES couriers ON DELETE SET NULL`). O backup inclui as duas.
+2. [ ] Painel, nova aba **Motoboys**: cadastrar, editar, ativar ou desativar e apagar, no mesmo padrão das lojas. O WhatsApp usa a máscara do cardápio.
+3. [ ] Aprovação de entrega: junto do frete combinado, um seletor “Motoboy”, com os ativos da loja e a opção “Definir depois”. Vale também para o link de aprovação da mensagem, que hoje já abre o pedido pedindo o frete. O Worker valida se o motoboy existe e está ativo.
+4. [ ] No pedido aprovado:
+   - o nome do motoboy aparece no cartão e no PDF;
+   - um botão **“Enviar para o motoboy”** abre `wa.me/<motoboy>` com nome e telefone do cliente, endereço, link de rota (já gerado hoje) e valor a cobrar (total com frete).
+5. [ ] **Rotas (fase 2):** visão “Entregas do dia por motoboy”, com a lista e um link **gratuito** do Google Maps com várias paradas (`/maps/dir/?api=1&origin=…&destination=…&waypoints=a|b|c`, até ~9 paradas pelo link).
+   - A ordem das paradas é definida arrastando a lista no painel.
+   - Otimizar a ordem automaticamente exigiria a API paga de rotas do Google, o que vai contra a regra de não usar chaves pagas de Maps. Fica fora, salvo decisão explícita.
+   - Se os agendamentos ([PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md)) já existirem, agrupar as entregas por faixa de horário.
+
+## 4. Domínio próprio (bloqueada até a compra)
 
 - [ ] Depois da compra: zona e Custom Domain na Cloudflare, `ALLOWED_ORIGINS` no `wrangler.toml`, origem autorizada no OAuth do Google (e o redirect do Google Agenda, fase 5 do plano), testar `/`, `/<slug>`, `/pages/admin`, `/api/menu`. Manter `cleia.camutze.com` funcionando na transição.
 
