@@ -11,6 +11,15 @@ import {
   responseJson,
 } from './http.mjs';
 import { createOrderReceiptPdf, formatOrderNumber } from './order-receipt.mjs';
+import {
+  addDays,
+  availableDays,
+  brasiliaToday,
+  normalizeScheduleConfig,
+  requiredLeadHours,
+  scheduledLabel,
+  validateScheduleChoice,
+} from './schedule.mjs';
 
 const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
 
@@ -125,7 +134,7 @@ async function getOrderProducts(env, items) {
   const placeholders = ids.map(() => '?').join(', ');
   const [result, variantResult] = await Promise.all([
     env.DB.prepare(
-      `SELECT id, name, price_cents, available FROM products WHERE id IN (${placeholders})`,
+      `SELECT id, name, price_cents, available, made_to_order, lead_time_hours FROM products WHERE id IN (${placeholders})`,
     ).bind(...ids).all(),
     env.DB.prepare(
       `SELECT id, product_id, name, price_cents, available FROM product_variants WHERE product_id IN (${placeholders})`,
@@ -172,7 +181,14 @@ async function getOrderProducts(env, items) {
       lineTotalCents,
     });
   }
-  return { snapshots, subtotalCents };
+  // Itens sob encomenda obrigam o agendamento; a antecedência deles soma-se à da loja.
+  const madeToOrder = [...products.values()].filter((product) => product.made_to_order === 1);
+  return {
+    snapshots,
+    subtotalCents,
+    hasMadeToOrder: madeToOrder.length > 0,
+    leadTimes: madeToOrder.map((product) => product.lead_time_hours ?? null),
+  };
 }
 
 function createDirectionsUrl(originAddress, destinationAddress) {
@@ -182,6 +198,49 @@ function createDirectionsUrl(originAddress, destinationAddress) {
   directions.searchParams.set('destination', destinationAddress);
   directions.searchParams.set('travelmode', 'driving');
   return directions.toString();
+}
+
+/** Pedidos pendentes e aprovados por `${data}|${faixa}` de uma loja, entre duas datas. */
+async function scheduledOrderCounts(env, unitId, fromDate, toDate) {
+  const result = await env.DB.prepare(
+    `SELECT scheduled_date, scheduled_slot, COUNT(*) AS n FROM orders
+     WHERE unit_id = ? AND status IN ('pending', 'approved') AND scheduled_date BETWEEN ? AND ?
+     GROUP BY scheduled_date, scheduled_slot`,
+  ).bind(unitId, fromDate, toDate).all();
+  const counts = new Map();
+  for (const row of result.results || []) counts.set(`${row.scheduled_date}|${row.scheduled_slot}`, Number(row.n) || 0);
+  return counts;
+}
+
+/**
+ * Agenda pública da loja: dias e faixas com vagas. `?itens=id1,id2` aplica a antecedência dos
+ * produtos sob encomenda da sacola. Sem cache: a vaga final é garantida no INSERT do pedido.
+ */
+export async function handleUnitAgenda(env, url, origin, unitId) {
+  const unit = await env.DB.prepare('SELECT id, schedule_config FROM units WHERE id = ?').bind(unitId).first();
+  if (!unit) return responseJson({ error: 'Loja não encontrada.' }, 404, origin, NO_STORE);
+  const config = normalizeScheduleConfig(unit.schedule_config);
+  if (!config.enabled) return responseJson({ days: [] }, 200, origin, NO_STORE);
+
+  const itemIds = [...new Set((url.searchParams.get('itens') || '').split(',').map((id) => id.trim()).filter(Boolean))];
+  if (itemIds.length > MAX_ORDER_ITEMS || itemIds.some((id) => !/^[a-z0-9-]{1,100}$/i.test(id))) {
+    return responseJson({ error: 'Lista de produtos inválida.' }, 400, origin, NO_STORE);
+  }
+  let leadTimes = [];
+  if (itemIds.length) {
+    const products = await env.DB.prepare(
+      `SELECT id, made_to_order, lead_time_hours FROM products WHERE id IN (${itemIds.map(() => '?').join(', ')})`,
+    ).bind(...itemIds).all();
+    leadTimes = (products.results || [])
+      .filter((product) => product.made_to_order === 1)
+      .map((product) => product.lead_time_hours ?? null);
+  }
+
+  const now = Date.now();
+  const today = brasiliaToday(now).date;
+  const counts = await scheduledOrderCounts(env, unit.id, today, addDays(today, config.maxDaysAhead));
+  const days = availableDays(config, { now, leadHours: requiredLeadHours(config, leadTimes), counts });
+  return responseJson({ days }, 200, origin, NO_STORE);
 }
 
 export async function handleCreateOrder(request, env, origin, url) {
@@ -207,7 +266,7 @@ export async function handleCreateOrder(request, env, origin, url) {
   const itemError = validateOrderItems(body.items);
   if (itemError) return responseJson({ error: itemError }, 400, origin);
   const unit = await env.DB.prepare(
-    'SELECT id, name, whatsapp, delivery_origin_address FROM units WHERE id = ?',
+    'SELECT id, name, whatsapp, delivery_origin_address, schedule_config FROM units WHERE id = ?',
   ).bind(body.unitId).first();
   if (!unit) return responseJson({ error: 'Loja não encontrada.' }, 404, origin);
   if (!unit.whatsapp) {
@@ -216,6 +275,31 @@ export async function handleCreateOrder(request, env, origin, url) {
 
   const catalog = await getOrderProducts(env, body.items);
   if (catalog.error) return responseJson({ error: catalog.error }, 409, origin);
+  if (catalog.hasMadeToOrder && body.agendamento == null) {
+    return responseJson({ error: 'Este pedido tem item sob encomenda: escolha uma data.' }, 400, origin);
+  }
+  // Pedido agendado (encomenda): data e faixa validadas aqui; a vaga é garantida no INSERT.
+  let schedule = null;
+  if (body.agendamento != null) {
+    const choice = body.agendamento;
+    if (typeof choice !== 'object' || Array.isArray(choice)
+      || typeof choice.data !== 'string' || typeof choice.faixa !== 'string') {
+      return responseJson({ error: 'Escolha a data e a faixa de horário do agendamento.' }, 400, origin);
+    }
+    if (!customerPhone) return responseJson({ error: 'Informe o WhatsApp para agendar.' }, 400, origin);
+    const config = normalizeScheduleConfig(unit.schedule_config);
+    const checked = validateScheduleChoice(config, {
+      date: choice.data,
+      slotId: choice.faixa,
+      leadHours: requiredLeadHours(config, catalog.leadTimes),
+    });
+    if (checked.error) return responseJson({ error: checked.error }, checked.status, origin);
+    schedule = {
+      date: choice.data,
+      slot: checked.slot,
+      label: scheduledLabel(config, choice.data, choice.faixa),
+    };
+  }
   let deliveryAddress = '';
   let routeUrl = '';
   if (body.fulfillment === 'delivery') {
@@ -255,13 +339,16 @@ export async function handleCreateOrder(request, env, origin, url) {
     number: formatOrderNumber(createdAt),
     unitName: unit.name,
     whatsapp: unit.whatsapp,
+    scheduledDate: schedule?.date ?? null,
+    scheduledSlot: schedule?.slot.id ?? null,
+    scheduledLabel: schedule?.label ?? '',
   };
-  await env.DB.prepare(
-    `INSERT INTO orders (
+  const columns = `INSERT INTO orders (
       id, unit_id, customer_name, customer_phone, items, notes, fulfillment,
-      delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?)`,
-  ).bind(
+      delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at,
+      scheduled_date, scheduled_slot
+    )`;
+  const values = [
     order.id,
     order.unitId,
     order.customerName,
@@ -273,7 +360,25 @@ export async function handleCreateOrder(request, env, origin, url) {
     order.subtotalCents,
     order.createdAt,
     order.createdAt,
-  ).run();
+    order.scheduledDate,
+    order.scheduledSlot,
+  ];
+  if (!schedule) {
+    await env.DB.prepare(`${columns} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?)`)
+      .bind(...values).run();
+  } else {
+    // Contar e gravar na mesma instrução: dois pedidos simultâneos não estouram a faixa.
+    const inserted = await env.DB.prepare(
+      `${columns}
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM orders
+              WHERE unit_id = ? AND scheduled_date = ? AND scheduled_slot = ?
+                AND status IN ('pending', 'approved')) < ?`,
+    ).bind(...values, order.unitId, order.scheduledDate, order.scheduledSlot, schedule.slot.capacity).run();
+    if (!inserted.meta?.changes) {
+      return responseJson({ error: 'Essa faixa acabou de esgotar. Escolha outro horário.' }, 409, origin);
+    }
+  }
   return responseJson(order, 201, origin);
 }
 
@@ -283,7 +388,7 @@ export async function handleOrderReceipt(env, url, origin, orderId) {
   if (tokenResult !== 'valid') return responseJson({ error: 'O link do PDF é inválido.' }, 404, origin, NO_STORE);
 
   const order = await env.DB.prepare(
-    `SELECT orders.*, units.name AS unit_name
+    `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
      FROM orders JOIN units ON units.id = orders.unit_id
      WHERE orders.id = ?`,
   ).bind(orderId).first();
@@ -339,6 +444,11 @@ function orderForAdmin(order) {
     createdAt: order.created_at,
     number: formatOrderNumber(order.created_at),
     statusUpdatedAt: order.status_updated_at,
+    scheduledDate: order.scheduled_date ?? null,
+    scheduledSlot: order.scheduled_slot ?? null,
+    scheduledLabel: order.scheduled_date
+      ? scheduledLabel(normalizeScheduleConfig(order.unit_schedule_config), order.scheduled_date, order.scheduled_slot)
+      : '',
   };
 }
 
@@ -350,11 +460,11 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
     }
     const result = await env.DB.prepare(
       view === 'pending'
-        ? `SELECT orders.*, units.name AS unit_name
+        ? `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
            FROM orders JOIN units ON units.id = orders.unit_id
            WHERE orders.status = 'pending'
            ORDER BY orders.created_at, orders.id LIMIT 100`
-        : `SELECT orders.*, units.name AS unit_name
+        : `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
            FROM orders JOIN units ON units.id = orders.unit_id
            WHERE orders.status IN ('approved', 'rejected', 'cancelled') AND orders.closed_at IS NULL
            ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`,
@@ -378,7 +488,7 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
     ).bind(closedAt).run();
     const [closed, pending] = await Promise.all([
       env.DB.prepare(
-        `SELECT orders.*, units.name AS unit_name
+        `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
          FROM orders JOIN units ON units.id = orders.unit_id
          WHERE orders.closed_at = ?
          ORDER BY orders.created_at, orders.id`,

@@ -33,6 +33,22 @@ class MockDatabase {
         return values;
       },
       async all() {
+        if (query.includes('GROUP BY scheduled_date, scheduled_slot')) {
+          const [unitId, fromDate, toDate] = values;
+          const counts = new Map();
+          for (const order of database.orders) {
+            if (order.unit_id !== unitId || !['pending', 'approved'].includes(order.status)
+              || !order.scheduled_date || order.scheduled_date < fromDate || order.scheduled_date > toDate) continue;
+            const key = `${order.scheduled_date}|${order.scheduled_slot}`;
+            counts.set(key, (counts.get(key) || 0) + 1);
+          }
+          return {
+            results: [...counts].map(([key, n]) => {
+              const [scheduled_date, scheduled_slot] = key.split('|');
+              return { scheduled_date, scheduled_slot, n };
+            }),
+          };
+        }
         if (query.includes('FROM units')) return { results: database.units };
         if (query.includes('FROM categories')) return { results: database.categories };
         if (query.includes('FROM product_variants')) {
@@ -53,6 +69,7 @@ class MockDatabase {
               .map((order) => ({
                 ...order,
                 unit_name: database.units.find((unit) => unit.id === order.unit_id)?.name || '',
+                unit_schedule_config: database.units.find((unit) => unit.id === order.unit_id)?.schedule_config,
               })),
           };
         }
@@ -66,6 +83,7 @@ class MockDatabase {
               .map((order) => ({
                 ...order,
                 unit_name: database.units.find((unit) => unit.id === order.unit_id)?.name || '',
+                unit_schedule_config: database.units.find((unit) => unit.id === order.unit_id)?.schedule_config,
               })),
           };
         }
@@ -86,7 +104,7 @@ class MockDatabase {
         if (query.includes('FROM orders JOIN units') && query.includes('WHERE orders.id = ?')) {
           const order = database.orders.find((item) => item.id === values[0]);
           const unit = order && database.units.find((item) => item.id === order.unit_id);
-          return order && unit ? { ...order, unit_name: unit.name } : null;
+          return order && unit ? { ...order, unit_name: unit.name, unit_schedule_config: unit.schedule_config } : null;
         }
         if (query.includes('FROM orders WHERE id = ?')) {
           const order = database.orders.find((item) => item.id === values[0]);
@@ -133,6 +151,12 @@ class MockDatabase {
           product.available = values[0];
           return { meta: { changes: 1 } };
         }
+        if (query.startsWith('UPDATE units SET schedule_config = ? WHERE id = ?')) {
+          const unit = database.units.find((item) => item.id === values[1]);
+          if (!unit) return { meta: { changes: 0 } };
+          unit.schedule_config = values[0];
+          return { meta: { changes: 1 } };
+        }
         if (query.startsWith('UPDATE units SET whatsapp = ?')) {
           const unit = database.units.find((item) => item.id === values.at(-1));
           if (!unit) return { meta: { changes: 0 } };
@@ -147,6 +171,13 @@ class MockDatabase {
           return { meta: { changes: 1 } };
         }
         if (query.startsWith('INSERT INTO orders')) {
+          // Pedido agendado: INSERT … SELECT … WHERE (contagem da faixa) < capacidade.
+          if (query.includes('SELECT COUNT(*) FROM orders')) {
+            const [unitId, date, slot, capacity] = values.slice(13);
+            const used = database.orders.filter((order) => order.unit_id === unitId && order.scheduled_date === date
+              && order.scheduled_slot === slot && ['pending', 'approved'].includes(order.status)).length;
+            if (used >= capacity) return { meta: { changes: 0 } };
+          }
           database.orders.push({
             id: values[0],
             unit_id: values[1],
@@ -161,6 +192,8 @@ class MockDatabase {
             payment_status: 'pending',
             created_at: values[9],
             status_updated_at: values[10],
+            scheduled_date: values[11] ?? null,
+            scheduled_slot: values[12] ?? null,
           });
           return { meta: { changes: 1 } };
         }
@@ -1842,4 +1875,259 @@ test('order number is DDMMHHMMSS in Brasília time', async () => {
   // Meia-noite em Brasília (03:00 UTC) vira 00, não 24, e já conta como o dia seguinte.
   assert.equal(formatOrderNumber(Date.UTC(2026, 11, 13, 3, 0, 5)), '1312000005');
   assert.equal(formatOrderNumber(Date.UTC(2026, 0, 2, 2, 59, 59)), '0101235959');
+});
+
+/* ---------- Pedidos agendados (TAREFAS-AGENDAMENTOS.md) ---------- */
+
+const SCHEDULE_ON = JSON.stringify({
+  enabled: true,
+  leadTimeHours: 0,
+  maxDaysAhead: 30,
+  closedWeekdays: [],
+  blockedDates: [],
+  slots: [{ id: '09-12', label: 'Manhã', capacity: 2 }, { id: '15-18', capacity: 5 }],
+});
+
+test('T03: /api/menu exposes each store public agenda without slot capacity', async () => {
+  const env = createEnv();
+  env.DB.units.push(
+    { id: 'store-on', name: 'Ligada', slug: 'ligada', whatsapp: '5541999991234', custom_links: '[]', schedule_config: SCHEDULE_ON },
+    { id: 'store-off', name: 'Antiga', slug: 'antiga', whatsapp: '', custom_links: '[]' },
+  );
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  const [on, off] = menu.units;
+  assert.equal(on.agenda.enabled, true);
+  assert.deepEqual(on.agenda.slots, [{ id: '09-12', label: 'Manhã' }, { id: '15-18', label: '15h–18h' }]);
+  assert.equal(JSON.stringify(on.agenda).includes('capacity'), false);
+  assert.equal(off.agenda.enabled, false, 'loja sem schedule_config fica desligada');
+});
+
+test('T04: products can be made to order, with an optional lead time', async () => {
+  const env = createEnv();
+  const token = await login(env);
+  const send = (product, path = '/api/admin/products', method = 'POST') => worker.fetch(new Request(`https://api.example.workers.dev${path}`, {
+    method,
+    headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(product),
+  }), env);
+  const base = { nome: 'Bolo Decorado', categoria: 'bolos', descricao: '', preco: 120 };
+
+  assert.equal((await send({ ...base, sobEncomenda: 'sim' })).status, 400);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: -1 })).status, 400);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 1.5 })).status, 400);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 721 })).status, 400);
+
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 48 })).status, 201);
+  const insert = env.DB.batchStatements[0];
+  assert.match(insert.query, /available, made_to_order, lead_time_hours, position/);
+  assert.deepEqual(insert.boundValues.slice(7, 10), [1, 1, 48]);
+
+  // Sem os campos (painel antigo): produto comum, antecedência da loja.
+  assert.equal((await send({ ...base, antecedenciaHoras: null })).status, 201);
+  assert.deepEqual(env.DB.batchStatements[0].boundValues.slice(8, 10), [0, null]);
+
+  // Edição grava os dois campos antes do id.
+  const productId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  env.DB.prepare = ((prepare) => function (query) {
+    const statement = prepare.call(this, query);
+    if (query.startsWith('SELECT image_key FROM products WHERE id = ?')) statement.first = async () => ({ image_key: null });
+    return statement;
+  })(env.DB.prepare);
+  assert.equal((await send({ ...base, sobEncomenda: true, antecedenciaHoras: 72 }, `/api/admin/products/${productId}`, 'PUT')).status, 200);
+  const update = env.DB.batchStatements[0];
+  assert.match(update.query, /available = \?, made_to_order = \?, lead_time_hours = \? WHERE id = \?/);
+  assert.deepEqual(update.boundValues.slice(-3), [1, 72, productId]);
+
+  // O cardápio recebe sobEncomenda e antecedenciaHoras.
+  env.DB.products.length = 0;
+  env.DB.products.push(
+    { id: 'p-1', category_id: 'bolos', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 48, tags: '[]' },
+    { id: 'p-2', category_id: 'bolos', name: 'Fubá', price_cents: 3000, available: 1, tags: '[]' },
+  );
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  assert.deepEqual(menu.products.map((product) => [product.sobEncomenda, product.antecedenciaHoras]), [[true, 48], [false, null]]);
+});
+
+test('T05: admin reads and saves a store agenda, which reaches the public menu', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', slug: 'loja', whatsapp: '5541999991234', custom_links: '[]' });
+  const token = await login(env);
+  const agenda = (method, body, headers = { Origin: origin, Authorization: `Bearer ${token}` }, id = 'store-1') =>
+    worker.fetch(new Request(`https://api.example.workers.dev/api/admin/units/${id}/agenda`, {
+      method,
+      headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }), env);
+
+  assert.equal((await agenda('GET', null, { Origin: origin })).status, 401);
+  assert.equal((await agenda('PUT', { enabled: true }, { Origin: origin })).status, 401);
+
+  // Sem config: o padrão, desligado, com as vagas de cada faixa.
+  const initial = await (await agenda('GET')).json();
+  assert.equal(initial.agenda.enabled, false);
+  assert.equal(initial.agenda.slots[0].capacity, 5);
+  assert.equal((await agenda('GET', null, undefined, 'nao-existe')).status, 404);
+
+  const invalid = await agenda('PUT', { enabled: true, slots: [{ id: '12-09', capacity: 1 }] });
+  assert.equal(invalid.status, 400);
+  assert.match((await invalid.json()).error, /início antes do fim/);
+  assert.equal((await agenda('PUT', { enabled: true }, undefined, 'nao-existe')).status, 404);
+
+  const saved = await agenda('PUT', { enabled: true, slots: [{ id: '09-12', capacity: 3 }] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await saved.json()).agenda.slots, [{ id: '09-12', label: '9h–12h', capacity: 3 }]);
+  assert.equal(JSON.parse(env.DB.units[0].schedule_config).enabled, true);
+  assert.equal((await (await agenda('GET')).json()).agenda.slots[0].capacity, 3);
+
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  assert.equal(menu.units[0].agenda.enabled, true);
+});
+
+function postOrder(env, body) {
+  return worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unitId: 'store-1', customerName: 'Cliente', fulfillment: 'pickup', ...body }),
+  }), env);
+}
+
+test('T06: an order with a made-to-order item must be scheduled', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234' });
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 },
+    { id: 'cake-2', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 48 },
+  );
+  assert.equal((await postOrder(env, { items: [{ productId: 'cake-1', quantity: 1 }] })).status, 201);
+  const refused = await postOrder(env, { items: [{ productId: 'cake-1', quantity: 1 }, { productId: 'cake-2', quantity: 1 }] });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).error, 'Este pedido tem item sob encomenda: escolha uma data.');
+  assert.equal(env.DB.orders.length, 1);
+});
+
+test('T07: public agenda lists days with remaining slots and applies made-to-order lead time', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  env.DB.units.push(
+    { id: 'store-1', name: 'Loja', whatsapp: '5541999991234', schedule_config: SCHEDULE_ON },
+    { id: 'store-off', name: 'Desligada', whatsapp: '5541999991234' },
+  );
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 },
+    { id: 'cake-2', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 72 },
+  );
+  const today = brasiliaToday().date;
+  const in5 = addDays(today, 5);
+  env.DB.orders.push(
+    { id: 'o1', unit_id: 'store-1', status: 'pending', scheduled_date: in5, scheduled_slot: '09-12' },
+    { id: 'o2', unit_id: 'store-1', status: 'approved', scheduled_date: in5, scheduled_slot: '15-18' },
+    { id: 'o3', unit_id: 'store-1', status: 'rejected', scheduled_date: in5, scheduled_slot: '09-12' },
+    { id: 'o4', unit_id: 'store-off', status: 'pending', scheduled_date: in5, scheduled_slot: '09-12' },
+  );
+  const get = (path) => worker.fetch(new Request(`https://api.example.workers.dev${path}`, { headers: { Origin: origin } }), env);
+
+  const response = await get('/api/units/store-1/agenda');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Cache-Control'), /no-store/);
+  const { days } = await response.json();
+  const day5 = days.find((day) => day.date === in5);
+  assert.deepEqual(day5.slots.map((slot) => [slot.id, slot.vagas]), [['09-12', 1], ['15-18', 4]]);
+  assert.equal(days.at(-1).date, addDays(today, 30));
+
+  // Item sob encomenda com 72 h: nenhum dia antes de hoje + 3.
+  const withItem = await (await get('/api/units/store-1/agenda?itens=cake-1,cake-2')).json();
+  assert.ok(withItem.days[0].date >= addDays(today, 3));
+  assert.ok(withItem.days.length < days.length);
+
+  assert.deepEqual(await (await get('/api/units/store-off/agenda')).json(), { days: [] });
+  assert.equal((await get('/api/units/nao-existe/agenda')).status, 404);
+  assert.equal((await get('/api/units/store-1/agenda?itens=a%20b')).status, 400);
+});
+
+test('T08: scheduled orders need a phone and a valid date and slot', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  env.DB.units.push(
+    { id: 'store-1', name: 'Loja', whatsapp: '5541999991234', schedule_config: SCHEDULE_ON },
+    { id: 'store-off', name: 'Desligada', whatsapp: '5541999991234' },
+  );
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 },
+    { id: 'cake-2', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 72 },
+  );
+  const today = brasiliaToday().date;
+  const in5 = addDays(today, 5);
+  const items = [{ productId: 'cake-1', quantity: 1 }];
+  const phone = '41999991234';
+  const error = async (body) => {
+    const response = await postOrder(env, body);
+    return [response.status, (await response.json()).error];
+  };
+
+  assert.deepEqual(await error({ items, customerPhone: phone, agendamento: 'amanhã' }), [400, 'Escolha a data e a faixa de horário do agendamento.']);
+  assert.deepEqual(await error({ items, agendamento: { data: in5, faixa: '09-12' } }), [400, 'Informe o WhatsApp para agendar.']);
+  assert.match((await error({ items, customerPhone: phone, agendamento: { data: in5, faixa: '10-11' } }))[1], /faixa de horário válida/);
+  assert.match((await error({ items, customerPhone: phone, agendamento: { data: addDays(today, 31), faixa: '09-12' } }))[1], /próximos 30 dias/);
+  assert.match((await error({ items, customerPhone: phone, unitId: 'store-off', agendamento: { data: in5, faixa: '09-12' } }))[1], /não está aceitando/);
+  // Item sob encomenda com 72 h não aceita amanhã.
+  const withItem = [...items, { productId: 'cake-2', quantity: 1 }];
+  assert.match((await error({ items: withItem, customerPhone: phone, agendamento: { data: addDays(today, 1), faixa: '15-18' } }))[1], /72 h de antecedência/);
+  assert.equal(env.DB.orders.length, 0);
+
+  const created = await postOrder(env, { items: withItem, customerPhone: phone, agendamento: { data: in5, faixa: '09-12' } });
+  assert.equal(created.status, 201);
+  const order = await created.json();
+  assert.equal(order.scheduledDate, in5);
+  assert.equal(order.scheduledSlot, '09-12');
+  assert.match(order.scheduledLabel, /^(dom|seg|ter|qua|qui|sex|sáb) \d{2}\/\d{2} · Manhã$/);
+  assert.deepEqual([env.DB.orders[0].scheduled_date, env.DB.orders[0].scheduled_slot], [in5, '09-12']);
+
+  // Pedido comum continua sem agendamento.
+  const plain = await (await postOrder(env, { items })).json();
+  assert.deepEqual([plain.scheduledDate, plain.scheduledSlot, plain.scheduledLabel], [null, null, '']);
+});
+
+test('T09: the last slot vacancy goes to only one of two orders', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  const oneVacancy = JSON.stringify({ ...JSON.parse(SCHEDULE_ON), slots: [{ id: '09-12', capacity: 1 }] });
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234', schedule_config: oneVacancy });
+  env.DB.products.push({ id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 });
+  const body = {
+    items: [{ productId: 'cake-1', quantity: 1 }],
+    customerPhone: '41999991234',
+    agendamento: { data: addDays(brasiliaToday().date, 5), faixa: '09-12' },
+  };
+  const [first, second] = await Promise.all([postOrder(env, body), postOrder(env, body)]);
+  assert.deepEqual([first.status, second.status].sort(), [201, 409]);
+  const refused = first.status === 409 ? first : second;
+  assert.equal((await refused.json()).error, 'Essa faixa acabou de esgotar. Escolha outro horário.');
+  assert.equal(env.DB.orders.length, 1);
+
+  // Rejeitar libera a vaga; pedido "o quanto antes" nunca é barrado pela faixa.
+  env.DB.orders[0].status = 'rejected';
+  assert.equal((await postOrder(env, body)).status, 201);
+  assert.equal((await postOrder(env, { items: body.items })).status, 201);
+  assert.equal(env.DB.orders.length, 3);
+});
+
+test('T10: admin orders carry the schedule fields and label', async () => {
+  const env = createEnv();
+  const config = JSON.stringify({ ...JSON.parse(SCHEDULE_ON), slots: [{ id: '09-12', capacity: 5 }] });
+  env.DB.units.push({ id: 'store-1', name: 'Loja', schedule_config: config });
+  env.DB.orders.push(
+    { ...makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }), scheduled_date: '2026-12-19', scheduled_slot: '09-12' },
+    // Faixa que saiu da config continua legível pelo id.
+    { ...makeOrderRecord({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }), scheduled_date: '2026-12-21', scheduled_slot: '15-18' },
+    makeOrderRecord({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }),
+  );
+  const token = await login(env);
+  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=pending', {
+    headers: { Origin: origin, Authorization: `Bearer ${token}` },
+  }), env);
+  const { orders } = await response.json();
+  const byId = Object.fromEntries(orders.map((order) => [order.id[0], order]));
+  assert.deepEqual([byId.a.scheduledDate, byId.a.scheduledSlot, byId.a.scheduledLabel], ['2026-12-19', '09-12', 'sáb 19/12 · 9h–12h']);
+  assert.equal(byId.b.scheduledLabel, 'seg 21/12 · 15h–18h');
+  assert.deepEqual([byId.c.scheduledDate, byId.c.scheduledSlot, byId.c.scheduledLabel], [null, null, '']);
 });

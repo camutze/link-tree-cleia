@@ -27,6 +27,13 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
+**Andamento (12/12/2026):** T03 a T10 estão feitos no branch `agenda-servidor` (worktree `../lb-agenda-servidor`), com testes, mas **sem publicar**. O código lê as colunas da migration 0014, então só pode ir para produção depois de T01 e T02. Ordem para publicar:
+1. T01 commitada no `main`;
+2. T02 aplicada;
+3. `git merge agenda-servidor` no `main`;
+4. `npm test`, push e `npm run deploy:worker`;
+5. conferir `/api/menu` e um pedido comum.
+
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
 ---
@@ -53,7 +60,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 
 ## Parte 3 · Worker: catálogo e lojas
 
-### [ ] T03 · `/api/menu` devolve a agenda pública de cada loja
+### [x] T03 · `/api/menu` devolve a agenda pública de cada loja
 - **Arquivo:** [cloudflare/catalog.mjs](./cloudflare/catalog.mjs), função `getMenu`.
 - **Passos:**
   1. No `SELECT … FROM units`, inclua `schedule_config`.
@@ -63,7 +70,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
   - loja sem a coluna: `agenda.enabled === false`.
 - **Pronto quando:** os testes passam. **Publicar:** não, porque vai junto com o T05.
 
-### [ ] T04 · Produto "sob encomenda" no Worker
+### [x] T04 · Produto "sob encomenda" no Worker
 - **Arquivo:** [cloudflare/catalog.mjs](./cloudflare/catalog.mjs).
 - **Passos:**
   1. `productForClient`: acrescente `sobEncomenda: row.made_to_order === 1` e `antecedenciaHoras: row.lead_time_hours ?? null`.
@@ -78,7 +85,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Teste:** criar e editar produto com `sobEncomenda: true, antecedenciaHoras: 48`; `antecedenciaHoras: -1` dá 400.
 - **Publicar:** não.
 
-### [ ] T05 · Rotas `GET` e `PUT /api/admin/units/:id/agenda`
+### [x] T05 · Rotas `GET` e `PUT /api/admin/units/:id/agenda`
 - **Arquivo:** [cloudflare/units.mjs](./cloudflare/units.mjs), função `handleUnitsAdmin`.
 - **Passos:**
   1. **Antes** da linha `const unitMatch = …`, trate `^/api/admin/units/([a-z0-9-]+)/agenda$`.
@@ -92,7 +99,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 
 ## Parte 4 · Worker: pedidos públicos
 
-### [ ] T06 · O pedido conhece itens sob encomenda
+### [x] T06 · O pedido conhece itens sob encomenda
 - **Arquivo:** [cloudflare/orders.mjs](./cloudflare/orders.mjs).
 - **Passos:**
   1. Em `getOrderProducts`, o `SELECT … FROM products` passa a ler também `made_to_order` e `lead_time_hours`.
@@ -101,7 +108,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Teste:** pedido comum continua 201; pedido com produto `made_to_order: 1` e sem agendamento dá 400.
 - **Publicar:** não.
 
-### [ ] T07 · Rota pública `GET /api/units/:id/agenda`
+### [x] T07 · Rota pública `GET /api/units/:id/agenda`
 - **Arquivos:** [cloudflare/orders.mjs](./cloudflare/orders.mjs), com uma função nova `handleUnitAgenda(env, url, origin, unitId)`, e [cloudflare/worker.mjs](./cloudflare/worker.mjs).
 - **Registro:** no `worker.mjs`, junto das outras rotas públicas e **antes** de `if (url.pathname.startsWith('/api/'))`, com `url.pathname.match(/^\/api\/units\/([a-z0-9-]+)\/agenda$/i)` e `GET`.
 - **Passos:**
@@ -112,7 +119,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Teste:** agenda desligada devolve `days: []`; ligada, com 2 pedidos na faixa de capacidade 5, devolve `vagas: 3`. Use `now` real: escolha datas relativas com `addDays`.
 - **Publicar:** não.
 
-### [ ] T08 · `POST /api/orders` aceita `agendamento`
+### [x] T08 · `POST /api/orders` aceita `agendamento`
 - **Arquivo:** [cloudflare/orders.mjs](./cloudflare/orders.mjs), `handleCreateOrder`.
 - **Passos:**
   1. Leia `body.agendamento`, que deve ser `{ data, faixa }` de strings. Formato errado dá 400.
@@ -125,7 +132,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Teste:** agendado sem telefone dá 400; domingo dá 400; agendado válido dá 201 com `scheduledLabel`.
 - **Publicar:** não.
 
-### [ ] T09 · Vaga garantida com `INSERT … SELECT`
+### [x] T09 · Vaga garantida com `INSERT … SELECT`
 - **Arquivo:** [cloudflare/orders.mjs](./cloudflare/orders.mjs).
 - **Passos:**
   1. Só para pedido agendado, troque o `INSERT … VALUES` pelo `INSERT … SELECT … WHERE (SELECT COUNT(*) …) < ?` do PLANO §6, com a capacidade da faixa no último `?`.
@@ -136,7 +143,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 
 ## Parte 5 · Worker: painel, fechamento e PDF
 
-### [ ] T10 · O painel recebe os campos de agendamento
+### [x] T10 · O painel recebe os campos de agendamento
 - **Arquivo:** [cloudflare/orders.mjs](./cloudflare/orders.mjs).
 - **Passos:**
   1. Nas queries que fazem `SELECT orders.*, units.name AS unit_name … JOIN units` (listas e fechamento), acrescente `units.schedule_config AS unit_schedule_config`.
