@@ -1,0 +1,487 @@
+// Backup ZIP: exportação, validação e restauração (inclusive em blocos).
+import {
+  BackupArchiveError,
+  createBackupZipStream,
+  MAX_BACKUP_ARCHIVE_BYTES,
+  readBackupZip,
+} from './backup-archive.mjs';
+import { validCategoryId } from './catalog.mjs';
+import { addCorsHeaders, isHttpsUrl, readJson, readLimitedBody, responseJson } from './http.mjs';
+import { MAX_ORDER_ITEM_NAME, MAX_ORDER_ITEMS } from './orders.mjs';
+import { validateCustomLinks, validUnitSlug } from './units.mjs';
+
+const MAX_BACKUP_JSON_BYTES = 20 * 1024 * 1024;
+
+const BACKUP_CHUNK_BYTES = 25 * 1024 * 1024;
+
+const MAX_BACKUP_CHUNKS = Math.ceil(MAX_BACKUP_ARCHIVE_BYTES / BACKUP_CHUNK_BYTES);
+
+const BACKUP_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+
+function validBackupRows(backup) {
+  if (!backup || backup.format !== 'la-bolaria-d1-backup' || backup.version !== 1
+    || !backup.tables || typeof backup.tables !== 'object') {
+    return 'Formato de backup inválido ou não compatível.';
+  }
+
+  const {
+    units,
+    categories,
+    products,
+    admin_settings: settings,
+    orders = [],
+    product_variants: variants = [],
+  } = backup.tables;
+  if (!Array.isArray(variants)) return 'Os tamanhos dos produtos do backup são inválidos.';
+  if (!Array.isArray(units) || !Array.isArray(categories) || !Array.isArray(products) || !Array.isArray(settings)) {
+    return 'O backup contém tabelas inválidas.';
+  }
+  if (!Array.isArray(orders)) return 'Os pedidos do backup são inválidos.';
+
+  const unitIds = new Set();
+  const unitSlugs = new Set();
+  for (const unit of units) {
+    if (!unit || typeof unit.id !== 'string' || !unit.id || unit.id.length > 100
+      || unitIds.has(unit.id) || typeof unit.name !== 'string' || !unit.name.trim() || unit.name.length > 80
+      || !validUnitSlug(unit.slug) || unitSlugs.has(unit.slug)
+      || typeof unit.whatsapp !== 'string' || (unit.whatsapp && !/^[1-9]\d{9,14}$/.test(unit.whatsapp))
+      || !Number.isSafeInteger(unit.position) || unit.position < 0) {
+      return 'Uma ou mais lojas do backup são inválidas.';
+    }
+    if (unit.delivery_origin_address !== undefined
+      && (typeof unit.delivery_origin_address !== 'string' || unit.delivery_origin_address.length > 300)) {
+      return 'A configuração de entrega de uma loja do backup é inválida.';
+    }
+    if (unit.custom_links !== undefined && typeof unit.custom_links !== 'string') {
+      return 'Os botões personalizados de uma loja do backup são inválidos.';
+    }
+    let customLinks;
+    try { customLinks = JSON.parse(unit.custom_links ?? '[]'); } catch {
+      return 'Os botões personalizados de uma loja do backup são inválidos.';
+    }
+    const customLinksError = validateCustomLinks(customLinks);
+    if (customLinksError) return customLinksError;
+    unitIds.add(unit.id);
+    unitSlugs.add(unit.slug);
+    for (const field of ['location_url', 'instagram_url', 'delivery99_url', 'ifood_url', 'yooga_url', 'facebook_url']) {
+      if (typeof unit[field] !== 'string' || unit[field].length > 500
+        || (unit[field] && !isHttpsUrl(unit[field]))) {
+        return 'Um ou mais links das lojas do backup são inválidos.';
+      }
+    }
+  }
+
+  const categoryIds = new Set();
+  for (const category of categories) {
+    if (!category || !validCategoryId(category.id) || categoryIds.has(category.id)
+      || typeof category.name !== 'string' || !category.name.trim() || category.name.length > 80
+      || typeof category.icon !== 'string' || !/^[a-z0-9-]{1,40}$/i.test(category.icon)
+      || (category.shape !== null && !['bolo', 'pote', 'piscininha', 'torta', 'broa', 'pudim'].includes(category.shape))
+      || typeof category.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(category.color)
+      || typeof category.description !== 'string' || category.description.length > 300
+      || !Number.isSafeInteger(category.position) || category.position < 0) {
+      return 'Uma ou mais categorias do backup são inválidas.';
+    }
+    categoryIds.add(category.id);
+  }
+
+  const productIds = new Set();
+  for (const product of products) {
+    if (!product || typeof product.tags !== 'string' || typeof product.art !== 'string') {
+      return 'Os dados de um ou mais produtos do backup são inválidos.';
+    }
+    let tags;
+    let art;
+    try {
+      tags = JSON.parse(product?.tags);
+      art = JSON.parse(product?.art);
+    } catch {
+      return 'Os dados de um ou mais produtos do backup são inválidos.';
+    }
+    if (!product || typeof product.id !== 'string' || !product.id || product.id.length > 100
+      || productIds.has(product.id) || !categoryIds.has(product.category_id)
+      || typeof product.name !== 'string' || !product.name.trim() || product.name.length > 120
+      || typeof product.description !== 'string' || product.description.length > 500
+      || !Array.isArray(tags) || tags.length > 10 || tags.some((tag) => typeof tag !== 'string' || tag.length > 40)
+      || !art || typeof art !== 'object' || Array.isArray(art)
+      || (product.price_cents !== null && (!Number.isSafeInteger(product.price_cents)
+        || product.price_cents < 0 || product.price_cents > 10000000))
+      || (product.image_key !== null && product.image_key !== ''
+        && !/^products\/[a-f0-9-]+\.(jpg|png|webp)$/.test(product.image_key))
+      || typeof product.ifood_url !== 'string' || product.ifood_url.length > 500
+      || ![0, 1].includes(product.available)
+      || !Number.isSafeInteger(product.position) || product.position < 0) {
+      return 'Um ou mais produtos do backup são inválidos.';
+    }
+    productIds.add(product.id);
+  }
+
+  const variantIds = new Set();
+  const variantNames = new Set();
+  for (const variant of variants) {
+    const nameKey = `${variant?.product_id}:${variant?.name}`;
+    if (!variant || typeof variant.id !== 'string' || !variant.id || variant.id.length > 100
+      || variantIds.has(variant.id) || !productIds.has(variant.product_id)
+      || typeof variant.name !== 'string' || !variant.name.trim() || variant.name.length > 40
+      || variantNames.has(nameKey)
+      || !Number.isSafeInteger(variant.price_cents) || variant.price_cents < 0 || variant.price_cents > 10000000
+      || ![0, 1].includes(variant.available)
+      || !Number.isSafeInteger(variant.position) || variant.position < 0) {
+      return 'Um ou mais tamanhos de produtos do backup são inválidos.';
+    }
+    variantIds.add(variant.id);
+    variantNames.add(nameKey);
+  }
+
+  const orderIds = new Set();
+  for (const order of orders) {
+    let items;
+    try { items = JSON.parse(order?.items); } catch {
+      return 'Um ou mais pedidos do backup contêm itens inválidos.';
+    }
+    if (!order || typeof order.id !== 'string' || !order.id || order.id.length > 100
+      || orderIds.has(order.id) || !unitIds.has(order.unit_id)
+      || typeof order.customer_name !== 'string' || !order.customer_name.trim() || order.customer_name.length > 100
+      || typeof order.customer_phone !== 'string'
+      || (order.customer_phone !== '' && !/^[1-9]\d{9,14}$/.test(order.customer_phone))
+      || !Array.isArray(items) || items.length < 1 || items.length > MAX_ORDER_ITEMS
+      || typeof order.notes !== 'string' || order.notes.length > 1000
+      || !['pickup', 'delivery'].includes(order.fulfillment)
+      || typeof order.delivery_address !== 'string' || order.delivery_address.length > 500
+      || !Number.isSafeInteger(order.subtotal_cents) || order.subtotal_cents < 0
+      || (order.delivery_fee_cents !== undefined && order.delivery_fee_cents !== null
+        && (!Number.isSafeInteger(order.delivery_fee_cents) || order.delivery_fee_cents < 0
+          || order.fulfillment !== 'delivery'
+          || !Number.isSafeInteger(order.subtotal_cents + order.delivery_fee_cents)))
+      || (order.status_updated_at !== undefined
+        && (!Number.isSafeInteger(order.status_updated_at) || order.status_updated_at < 0))
+      || !['pending', 'approved', 'rejected', 'cancelled'].includes(order.status)
+      || !['pending', 'paid', 'failed', 'refunded'].includes(order.payment_status)
+      || !Number.isSafeInteger(order.created_at) || order.created_at < 0) {
+      return 'Um ou mais pedidos do backup são inválidos.';
+    }
+    if (items.some((item) => !item || typeof item.productId !== 'string'
+      || typeof item.name !== 'string' || !item.name.trim() || item.name.length > MAX_ORDER_ITEM_NAME
+      || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 99
+      || !Number.isSafeInteger(item.unitPriceCents) || item.unitPriceCents < 0
+      || !Number.isSafeInteger(item.lineTotalCents)
+      || item.lineTotalCents !== item.quantity * item.unitPriceCents)) {
+      return 'Os itens de um ou mais pedidos do backup são inválidos.';
+    }
+    const itemsSubtotal = items.reduce((sum, item) => sum + item.lineTotalCents, 0);
+    if (!Number.isSafeInteger(itemsSubtotal) || itemsSubtotal !== order.subtotal_cents
+      || (order.fulfillment === 'delivery'
+        && !order.delivery_address.trim())
+      || (order.fulfillment === 'pickup'
+        && order.delivery_address)) {
+      return 'O subtotal ou a modalidade de um pedido do backup é inconsistente.';
+    }
+    orderIds.add(order.id);
+  }
+
+  const settingKeys = new Set();
+  for (const setting of settings) {
+    if (!setting || typeof setting.key !== 'string' || !setting.key || setting.key.length > 100
+      || settingKeys.has(setting.key) || typeof setting.value !== 'string' || setting.value.length > 2000) {
+      return 'As configurações do backup são inválidas.';
+    }
+    settingKeys.add(setting.key);
+  }
+  return null;
+}
+
+async function readBackup(request) {
+  const declaredSize = Number(request.headers.get('Content-Length') || 0);
+  if (declaredSize > MAX_BACKUP_JSON_BYTES) return { error: 'O arquivo JSON excede 20 MB.' };
+  const text = await request.text();
+  if (new TextEncoder().encode(text).byteLength > MAX_BACKUP_JSON_BYTES) {
+    return { error: 'O arquivo JSON excede 20 MB.' };
+  }
+  try {
+    return { backup: JSON.parse(text) };
+  } catch {
+    return { error: 'O arquivo não contém JSON válido.' };
+  }
+}
+
+async function replaceBackup(env, backup, stagedImages = new Map()) {
+  const {
+    units,
+    categories,
+    products,
+    admin_settings: settings,
+    orders = [],
+    product_variants: variants = [],
+  } = backup.tables;
+  const imageKeyMap = new Map(stagedImages);
+  const restoredProducts = products.map((product) => ({
+    ...product,
+    image_key: imageKeyMap.get(product.image_key) || product.image_key,
+  }));
+  const statements = [
+    env.DB.prepare('DELETE FROM orders'),
+    env.DB.prepare('DELETE FROM product_variants'),
+    env.DB.prepare('DELETE FROM products'),
+    env.DB.prepare('DELETE FROM categories'),
+    env.DB.prepare('DELETE FROM units'),
+    env.DB.prepare('DELETE FROM admin_settings'),
+    env.DB.prepare('DELETE FROM login_attempts'),
+    env.DB.prepare(
+      'INSERT INTO units (id, name, whatsapp, position, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, slug, custom_links, delivery_origin_address) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.whatsapp\'), json_extract(value, \'$.position\'), json_extract(value, \'$.location_url\'), json_extract(value, \'$.instagram_url\'), json_extract(value, \'$.delivery99_url\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.yooga_url\'), json_extract(value, \'$.facebook_url\'), json_extract(value, \'$.slug\'), COALESCE(json_extract(value, \'$.custom_links\'), \'[]\'), COALESCE(json_extract(value, \'$.delivery_origin_address\'), \'\') FROM json_each(?)',
+    ).bind(JSON.stringify(units)),
+    env.DB.prepare(
+      'INSERT INTO categories (id, name, icon, shape, color, description, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.icon\'), json_extract(value, \'$.shape\'), json_extract(value, \'$.color\'), json_extract(value, \'$.description\'), json_extract(value, \'$.position\') FROM json_each(?)',
+    ).bind(JSON.stringify(categories)),
+    env.DB.prepare(
+      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\'), json_extract(value, \'$.art\') FROM json_each(?)',
+    ).bind(JSON.stringify(restoredProducts)),
+    env.DB.prepare(
+      'INSERT INTO product_variants (id, product_id, name, price_cents, available, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.product_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\') FROM json_each(?)',
+    ).bind(JSON.stringify(variants)),
+    env.DB.prepare(
+      'INSERT INTO admin_settings (key, value) SELECT json_extract(value, \'$.key\'), json_extract(value, \'$.value\') FROM json_each(?)',
+    ).bind(JSON.stringify(settings)),
+    env.DB.prepare(
+      'INSERT INTO orders (id, unit_id, customer_name, customer_phone, items, notes, fulfillment, delivery_address, subtotal_cents, status, payment_status, created_at, delivery_fee_cents, status_updated_at) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.unit_id\'), json_extract(value, \'$.customer_name\'), COALESCE(json_extract(value, \'$.customer_phone\'), \'\'), json_extract(value, \'$.items\'), json_extract(value, \'$.notes\'), json_extract(value, \'$.fulfillment\'), json_extract(value, \'$.delivery_address\'), json_extract(value, \'$.subtotal_cents\'), json_extract(value, \'$.status\'), json_extract(value, \'$.payment_status\'), json_extract(value, \'$.created_at\'), json_extract(value, \'$.delivery_fee_cents\'), COALESCE(json_extract(value, \'$.status_updated_at\'), json_extract(value, \'$.created_at\')) FROM json_each(?)',
+    ).bind(JSON.stringify(orders)),
+  ];
+  await env.DB.batch(statements);
+  return {
+    units: units.length,
+    categories: categories.length,
+    products: products.length,
+    variants: variants.length,
+    orders: orders.length,
+    images: stagedImages.size,
+  };
+}
+
+function backupChunkKey(uploadId, index) {
+  return `backup-uploads/${uploadId}/${index}.part`;
+}
+
+function backupChunksStream(imageBucket, uploadId, chunkCount) {
+  let index = 0;
+  let reader;
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        while (true) {
+          if (reader) {
+            const { value, done } = await reader.read();
+            if (!done) {
+              controller.enqueue(value);
+              return;
+            }
+            reader.releaseLock();
+            reader = null;
+            index += 1;
+          }
+          if (index >= chunkCount) {
+            controller.close();
+            return;
+          }
+          const object = await imageBucket.get(backupChunkKey(uploadId, index));
+          if (!object?.body) throw new Error('Uma parte do backup temporário não foi encontrada.');
+          reader = object.body.getReader();
+        }
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      if (reader) await reader.cancel();
+    },
+  });
+}
+
+async function deleteBackupChunks(imageBucket, uploadId) {
+  const results = await Promise.allSettled(
+    Array.from({ length: MAX_BACKUP_CHUNKS }, (_, index) => imageBucket.delete(backupChunkKey(uploadId, index))),
+  );
+  const failed = results.filter((result) => result.status === 'rejected').length;
+  if (failed) console.error('Unable to remove temporary backup chunks from R2', failed);
+}
+
+async function removeExpiredBackupChunks(imageBucket) {
+  const cutoff = Date.now() - BACKUP_UPLOAD_TTL_MS;
+  let cursor;
+  do {
+    const page = await imageBucket.list({ prefix: 'backup-uploads/', cursor, limit: 1000 });
+    const expiredKeys = (page.objects || [])
+      .filter((object) => object.uploaded && new Date(object.uploaded).getTime() < cutoff)
+      .map((object) => object.key);
+    const results = await Promise.allSettled(expiredKeys.map((key) => imageBucket.delete(key)));
+    if (results.some((result) => result.status === 'rejected')) {
+      throw new Error('Não foi possível limpar backups temporários expirados do R2.');
+    }
+    if (!page.truncated || !page.cursor) break;
+    cursor = page.cursor;
+  } while (true);
+}
+
+/** Rotas administrativas de backup (exportação e importação em blocos). Retorna null quando a rota não é deste módulo. */
+export async function handleBackupAdmin(request, env, url, origin) {
+  if (url.pathname === '/api/admin/backup/import/start' && request.method === 'POST') {
+    await removeExpiredBackupChunks(env.IMAGES);
+    return responseJson({
+      uploadId: crypto.randomUUID(),
+      chunkBytes: BACKUP_CHUNK_BYTES,
+    }, 201, origin);
+  }
+
+  const uploadChunkMatch = url.pathname.match(/^\/api\/admin\/backup\/import\/chunk\/([a-f0-9-]{36})\/(\d+)$/i);
+  if (uploadChunkMatch && request.method === 'PUT') {
+    const index = Number(uploadChunkMatch[2]);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= MAX_BACKUP_CHUNKS) {
+      return responseJson({ error: 'Número de parte do backup inválido.' }, 400, origin);
+    }
+    const result = await readLimitedBody(request, BACKUP_CHUNK_BYTES);
+    if (result.error) return responseJson({ error: result.error }, 413, origin);
+    await env.IMAGES.put(backupChunkKey(uploadChunkMatch[1], index), result.bytes, {
+      httpMetadata: { contentType: 'application/octet-stream' },
+    });
+    return responseJson({ ok: true }, 201, origin);
+  }
+
+  const cancelUploadMatch = url.pathname.match(/^\/api\/admin\/backup\/import\/cancel\/([a-f0-9-]{36})$/i);
+  if (cancelUploadMatch && request.method === 'DELETE') {
+    await deleteBackupChunks(env.IMAGES, cancelUploadMatch[1]);
+    return responseJson({ ok: true }, 200, origin);
+  }
+
+  if (url.pathname === '/api/admin/backup/import/complete' && request.method === 'POST') {
+    const body = await readJson(request);
+    if (!body || typeof body.uploadId !== 'string' || !/^[a-f0-9-]{36}$/i.test(body.uploadId)
+      || !Number.isSafeInteger(body.size) || body.size <= 0 || body.size > MAX_BACKUP_ARCHIVE_BYTES
+      || !Number.isSafeInteger(body.chunks)) {
+      return responseJson({ error: 'Dados de envio do backup inválidos.' }, 400, origin);
+    }
+    const expectedChunks = Math.ceil(body.size / BACKUP_CHUNK_BYTES);
+    if (body.chunks !== expectedChunks || expectedChunks > MAX_BACKUP_CHUNKS) {
+      await deleteBackupChunks(env.IMAGES, body.uploadId);
+      return responseJson({ error: 'O número de partes do backup não corresponde ao tamanho do arquivo.' }, 400, origin);
+    }
+
+    let archive;
+    let keepImages = false;
+    try {
+      for (let index = 0; index < expectedChunks; index += 1) {
+        const chunk = await env.IMAGES.head(backupChunkKey(body.uploadId, index));
+        const expectedSize = Math.min(BACKUP_CHUNK_BYTES, body.size - index * BACKUP_CHUNK_BYTES);
+        if (!chunk || chunk.size !== expectedSize) {
+          return responseJson({ error: 'O envio do backup está incompleto. Tente novamente.' }, 400, origin);
+        }
+      }
+
+      archive = await readBackupZip(
+        backupChunksStream(env.IMAGES, body.uploadId, expectedChunks),
+        body.size,
+        env.IMAGES,
+        validBackupRows,
+      );
+      const validationError = validBackupRows(archive.backup);
+      if (validationError) return responseJson({ error: validationError }, 400, origin);
+      const imported = await replaceBackup(env, archive.backup, archive.stagedImages);
+      keepImages = true;
+      return responseJson({ ok: true, imported }, 200, origin);
+    } catch (error) {
+      if (error instanceof BackupArchiveError) return responseJson({ error: error.message }, error.status, origin);
+      throw error;
+    } finally {
+      if (archive) await archive.cleanup(keepImages);
+      await deleteBackupChunks(env.IMAGES, body.uploadId);
+    }
+  }
+
+  if (url.pathname === '/api/admin/backup/export' && request.method === 'GET') {
+    const [units, categories, products, settings, orders, variants] = await Promise.all([
+      env.DB.prepare('SELECT * FROM units ORDER BY position, name').all(),
+      env.DB.prepare('SELECT * FROM categories ORDER BY position, name').all(),
+      env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
+      env.DB.prepare('SELECT * FROM admin_settings ORDER BY key').all(),
+      env.DB.prepare('SELECT * FROM orders ORDER BY created_at').all(),
+      env.DB.prepare('SELECT * FROM product_variants ORDER BY product_id, position').all(),
+    ]);
+    const backup = {
+      format: 'la-bolaria-d1-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      tables: {
+        units: units.results || [],
+        categories: categories.results || [],
+        products: products.results || [],
+        admin_settings: settings.results || [],
+        orders: orders.results || [],
+        product_variants: variants.results || [],
+      },
+    };
+    const backupJson = JSON.stringify(backup);
+    const backupBytes = new TextEncoder().encode(backupJson).byteLength;
+    if (backupBytes > MAX_BACKUP_JSON_BYTES) {
+      return responseJson({ error: 'Os dados JSON do backup excedem o limite de 20 MB.' }, 413, origin);
+    }
+    const validationError = validBackupRows(backup);
+    if (validationError) return responseJson({ error: `Não foi possível exportar: ${validationError}` }, 500, origin);
+
+    const imageKeys = [...new Set((products.results || [])
+      .map((product) => product.image_key)
+      .filter((key) => typeof key === 'string' && key))];
+    let estimatedBytes = backupBytes + 120;
+    for (const imageKey of imageKeys) {
+      const image = await env.IMAGES.head(imageKey);
+      if (!image) return responseJson({ error: `A foto ${imageKey} não foi encontrada no armazenamento.` }, 409, origin);
+      estimatedBytes += image.size + 120 + 2 * `images/${imageKey}`.length;
+      if (estimatedBytes > MAX_BACKUP_ARCHIVE_BYTES) {
+        return responseJson({ error: 'O backup ZIP excederia o limite de 150 MB.' }, 413, origin);
+      }
+    }
+    const headers = new Headers({
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="la-bolaria-backup-${new Date().toISOString().slice(0, 10)}.zip"`,
+      'Cache-Control': 'no-store',
+    });
+    addCorsHeaders(headers, origin);
+    return new Response(createBackupZipStream(backupJson, imageKeys, env.IMAGES), { status: 200, headers });
+  }
+
+  if (url.pathname === '/api/admin/backup/import' && request.method === 'POST') {
+    const contentType = request.headers.get('Content-Type') || '';
+    let backup;
+    let archive;
+    if (/^application\/(x-)?zip(?:;|$)/i.test(contentType)) {
+      try {
+        archive = await readBackupZip(
+          request.body,
+          Number(request.headers.get('Content-Length') || 0),
+          env.IMAGES,
+          validBackupRows,
+        );
+        backup = archive.backup;
+      } catch (error) {
+        if (error instanceof BackupArchiveError) return responseJson({ error: error.message }, error.status, origin);
+        throw error;
+      }
+    } else {
+      const result = await readBackup(request);
+      if (result.error) return responseJson({ error: result.error }, 400, origin);
+      backup = result.backup;
+    }
+
+    const validationError = validBackupRows(backup);
+    if (validationError) {
+      if (archive) await archive.cleanup();
+      return responseJson({ error: validationError }, 400, origin);
+    }
+    let keepImages = false;
+    try {
+      const imported = await replaceBackup(env, backup, archive?.stagedImages);
+      keepImages = true;
+      return responseJson({ ok: true, imported }, 200, origin);
+    } finally {
+      if (archive) await archive.cleanup(keepImages);
+    }
+  }
+
+  return null;
+}

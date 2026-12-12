@@ -1,0 +1,436 @@
+// Pedidos públicos, decisões administrativas e PDF com link assinado.
+import { isLocalDevelopment, sessionSecret, signature } from './auth.mjs';
+import { groupVariants } from './catalog.mjs';
+import {
+  addCorsHeaders,
+  base64UrlDecode,
+  base64UrlEncode,
+  NO_STORE,
+  readJson,
+  readLimitedBody,
+  responseJson,
+} from './http.mjs';
+import { createOrderReceiptPdf } from './order-receipt.mjs';
+
+const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
+
+const ORDER_REQUEST_LIMIT = 30;
+
+const MAX_ORDER_BODY_BYTES = 16 * 1024;
+
+export const MAX_ORDER_ITEMS = 50;
+
+export const MAX_ORDER_ITEM_NAME = 170;
+
+const ORDER_RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function createOrderReceiptToken(orderId, secret, issuedAt = Date.now()) {
+  const expiresAt = issuedAt + ORDER_RECEIPT_TTL_MS;
+  const payload = base64UrlEncode(JSON.stringify({ scope: 'order-receipt', orderId, issuedAt, expiresAt }));
+  return { token: `${payload}.${base64UrlEncode(await signature(payload, secret))}`, expiresAt };
+}
+
+/** Retorna 'valid', 'expired' ou 'invalid'. A assinatura é conferida com verify (tempo constante). */
+async function verifyOrderReceiptToken(token, orderId, secret, now = Date.now()) {
+  if (!secret || typeof token !== 'string' || token.length > 2048) return 'invalid';
+  const [payload, encodedSignature, extra] = token.split('.');
+  if (!payload || !encodedSignature || extra) return 'invalid';
+  let claims;
+  let signed;
+  try {
+    claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(payload)));
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    signed = await crypto.subtle.verify('HMAC', key, base64UrlDecode(encodedSignature), new TextEncoder().encode(payload));
+  } catch {
+    return 'invalid';
+  }
+  if (!signed || claims.scope !== 'order-receipt' || claims.orderId !== orderId
+    || !Number.isSafeInteger(claims.issuedAt) || claims.issuedAt > now + 60_000
+    || !Number.isSafeInteger(claims.expiresAt) || claims.expiresAt <= claims.issuedAt
+    || claims.expiresAt > claims.issuedAt + ORDER_RECEIPT_TTL_MS) {
+    return 'invalid';
+  }
+  return claims.expiresAt <= now ? 'expired' : 'valid';
+}
+
+async function checkOrderRateLimit(request, env, url) {
+  const secret = sessionSecret(env, url);
+  if (!secret || (!isLocalDevelopment(url) && secret.length < 32)) {
+    return { error: 'O cadastro de pedidos ainda não está configurado.', status: 503 };
+  }
+  const ipHash = base64UrlEncode(await signature(
+    request.headers.get('CF-Connecting-IP') || 'unknown',
+    secret,
+  ));
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare('DELETE FROM order_rate_limits WHERE attempted_at < ?')
+    .bind(now - 86400)
+    .run();
+  const recent = await env.DB.prepare(
+    'SELECT COUNT(*) AS count FROM order_rate_limits WHERE ip_hash = ? AND attempted_at > ?',
+  ).bind(ipHash, now - ORDER_REQUEST_WINDOW_SECONDS).first();
+  if (recent?.count >= ORDER_REQUEST_LIMIT) {
+    return { error: 'Muitas tentativas de pedido. Aguarde 15 minutos e tente novamente.', status: 429 };
+  }
+  await env.DB.prepare('INSERT INTO order_rate_limits (ip_hash, attempted_at) VALUES (?, ?)')
+    .bind(ipHash, now)
+    .run();
+  return { ipHash };
+}
+
+async function readOrderBody(request) {
+  const result = await readLimitedBody(request, MAX_ORDER_BODY_BYTES);
+  if (result.error) return { error: result.error, status: 413 };
+  try {
+    return { body: JSON.parse(new TextDecoder().decode(result.bytes)) };
+  } catch {
+    return { error: 'O pedido contém JSON inválido.', status: 400 };
+  }
+}
+
+function validateOrderItems(value) {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_ORDER_ITEMS) {
+    return 'Adicione ao menos um produto ao pedido.';
+  }
+  const seen = new Set();
+  for (const item of value) {
+    const key = `${item?.productId}:${item?.variantId ?? ''}`;
+    if (!item || typeof item.productId !== 'string' || !item.productId.trim()
+      || item.productId.length > 100
+      || (item.variantId !== undefined && (typeof item.variantId !== 'string' || !item.variantId || item.variantId.length > 100))
+      || !Number.isSafeInteger(item.quantity)
+      || item.quantity < 1 || item.quantity > 99 || seen.has(key)) {
+      return 'Os produtos ou quantidades do pedido são inválidos.';
+    }
+    seen.add(key);
+  }
+  return null;
+}
+
+function normalizeCustomerPhone(value) {
+  if (typeof value !== 'string' || value.length > 24) return '';
+  const digits = value.replace(/\D/g, '');
+  const normalized = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  return /^[1-9]\d{9,14}$/.test(normalized) ? normalized : '';
+}
+
+async function getOrderProducts(env, items) {
+  const ids = [...new Set(items.map((item) => item.productId))];
+  const placeholders = ids.map(() => '?').join(', ');
+  const [result, variantResult] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, name, price_cents, available FROM products WHERE id IN (${placeholders})`,
+    ).bind(...ids).all(),
+    env.DB.prepare(
+      `SELECT id, product_id, name, price_cents, available FROM product_variants WHERE product_id IN (${placeholders})`,
+    ).bind(...ids).all(),
+  ]);
+  const products = new Map((result.results || []).map((product) => [product.id, product]));
+  if (products.size !== ids.length) {
+    return { error: 'Um ou mais produtos não estão mais disponíveis no cardápio.' };
+  }
+  const variantsByProduct = groupVariants(variantResult.results);
+  const snapshots = [];
+  let subtotalCents = 0;
+  for (const item of items) {
+    const product = products.get(item.productId);
+    if (product.available !== 1) {
+      return { error: `O produto "${product.name}" está indisponível para pedidos.` };
+    }
+    const variants = variantsByProduct.get(product.id) || [];
+    let variant = null;
+    if (variants.length) {
+      variant = variants.find((candidate) => candidate.id === item.variantId);
+      if (!variant) return { error: `Escolha um tamanho válido para "${product.name}".` };
+      if (variant.available !== 1) {
+        return { error: `O tamanho "${variant.name}" de "${product.name}" está indisponível.` };
+      }
+    } else if (item.variantId !== undefined) {
+      return { error: `O produto "${product.name}" não tem opções de tamanho.` };
+    }
+    const unitPriceCents = variant ? variant.price_cents : product.price_cents;
+    if (!Number.isSafeInteger(unitPriceCents) || unitPriceCents < 0) {
+      return { error: `O produto "${product.name}" está indisponível para pedidos.` };
+    }
+    const lineTotalCents = unitPriceCents * item.quantity;
+    if (!Number.isSafeInteger(lineTotalCents) || !Number.isSafeInteger(subtotalCents + lineTotalCents)) {
+      return { error: 'O valor total do pedido excede o limite permitido.' };
+    }
+    subtotalCents += lineTotalCents;
+    snapshots.push({
+      productId: product.id,
+      ...(variant ? { variantId: variant.id, variantName: variant.name } : {}),
+      name: variant ? `${product.name} · ${variant.name}` : product.name,
+      quantity: item.quantity,
+      unitPriceCents,
+      lineTotalCents,
+    });
+  }
+  return { snapshots, subtotalCents };
+}
+
+function createDirectionsUrl(originAddress, destinationAddress) {
+  const directions = new URL('https://www.google.com/maps/dir/');
+  directions.searchParams.set('api', '1');
+  directions.searchParams.set('origin', originAddress);
+  directions.searchParams.set('destination', destinationAddress);
+  directions.searchParams.set('travelmode', 'driving');
+  return directions.toString();
+}
+
+export async function handleCreateOrder(request, env, origin, url) {
+  const throttle = await checkOrderRateLimit(request, env, url);
+  if (throttle.error) return responseJson({ error: throttle.error }, throttle.status, origin);
+  const parsed = await readOrderBody(request);
+  if (parsed.error) return responseJson({ error: parsed.error }, parsed.status, origin);
+  const body = parsed.body;
+  const rawCustomerPhone = body?.customerPhone ?? '';
+  const customerPhone = typeof rawCustomerPhone === 'string' && rawCustomerPhone.trim()
+    ? normalizeCustomerPhone(rawCustomerPhone)
+    : '';
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || typeof body.unitId !== 'string' || !body.unitId || body.unitId.length > 100
+    || typeof body.customerName !== 'string' || !body.customerName.trim() || body.customerName.trim().length > 100
+    || (body.customerPhone !== undefined && typeof body.customerPhone !== 'string')
+    || (typeof body.customerPhone === 'string' && body.customerPhone.length > 24)
+    || (rawCustomerPhone.trim() && !customerPhone)
+    || !['pickup', 'delivery'].includes(body.fulfillment)
+    || (body.notes !== undefined && (typeof body.notes !== 'string' || body.notes.length > 1000))) {
+    return responseJson({ error: 'Confira o nome, telefone opcional e modalidade do pedido.' }, 400, origin);
+  }
+  const itemError = validateOrderItems(body.items);
+  if (itemError) return responseJson({ error: itemError }, 400, origin);
+  const unit = await env.DB.prepare(
+    'SELECT id, name, whatsapp, delivery_origin_address FROM units WHERE id = ?',
+  ).bind(body.unitId).first();
+  if (!unit) return responseJson({ error: 'Loja não encontrada.' }, 404, origin);
+  if (!unit.whatsapp) {
+    return responseJson({ error: 'Esta loja ainda não cadastrou um WhatsApp para receber pedidos.' }, 409, origin);
+  }
+
+  const catalog = await getOrderProducts(env, body.items);
+  if (catalog.error) return responseJson({ error: catalog.error }, 409, origin);
+  let deliveryAddress = '';
+  let routeUrl = '';
+  if (body.fulfillment === 'delivery') {
+    if (typeof body.address !== 'string' || !body.address.trim() || body.address.trim().length > 300
+      || (body.addressDetails !== undefined
+        && (typeof body.addressDetails !== 'string' || body.addressDetails.length > 200))) {
+      return responseJson({ error: 'Informe o endereço de entrega e o complemento, se necessário.' }, 400, origin);
+    }
+    deliveryAddress = [body.address.trim(), body.addressDetails?.trim()].filter(Boolean).join(', ');
+    if (deliveryAddress.length > 500) {
+      return responseJson({ error: 'O endereço completo deve ter até 500 caracteres.' }, 400, origin);
+    }
+    if (typeof unit.delivery_origin_address !== 'string' || !unit.delivery_origin_address.trim()) {
+      return responseJson({ error: 'Esta loja ainda não configurou o endereço de origem para entrega.' }, 409, origin);
+    }
+    routeUrl = createDirectionsUrl(unit.delivery_origin_address.trim(), deliveryAddress);
+    if (routeUrl.length > 2048) {
+      return responseJson({ error: 'O endereço é longo demais para gerar o link da rota.' }, 400, origin);
+    }
+  }
+
+  const id = crypto.randomUUID();
+  const order = {
+    id,
+    unitId: unit.id,
+    customerName: body.customerName.trim(),
+    customerPhone,
+    items: catalog.snapshots,
+    notes: body.notes?.trim() || '',
+    fulfillment: body.fulfillment,
+    deliveryAddress,
+    routeUrl,
+    subtotalCents: catalog.subtotalCents,
+    status: 'pending',
+    paymentStatus: 'pending',
+    createdAt: Date.now(),
+    unitName: unit.name,
+    whatsapp: unit.whatsapp,
+  };
+  await env.DB.prepare(
+    `INSERT INTO orders (
+      id, unit_id, customer_name, customer_phone, items, notes, fulfillment,
+      delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?)`,
+  ).bind(
+    order.id,
+    order.unitId,
+    order.customerName,
+    order.customerPhone,
+    JSON.stringify(order.items),
+    order.notes,
+    order.fulfillment,
+    order.deliveryAddress,
+    order.subtotalCents,
+    order.createdAt,
+    order.createdAt,
+  ).run();
+  return responseJson(order, 201, origin);
+}
+
+export async function handleOrderReceipt(env, url, origin, orderId) {
+  const tokenResult = await verifyOrderReceiptToken(url.searchParams.get('token'), orderId, sessionSecret(env, url));
+  if (tokenResult === 'expired') return responseJson({ error: 'Este link do PDF expirou.' }, 410, origin, NO_STORE);
+  if (tokenResult !== 'valid') return responseJson({ error: 'O link do PDF é inválido.' }, 404, origin, NO_STORE);
+
+  const order = await env.DB.prepare(
+    `SELECT orders.*, units.name AS unit_name
+     FROM orders JOIN units ON units.id = orders.unit_id
+     WHERE orders.id = ?`,
+  ).bind(orderId).first();
+  if (!order || order.status !== 'approved') {
+    return responseJson({ error: 'O PDF não está mais disponível para este pedido.' }, 410, origin, NO_STORE);
+  }
+  let items;
+  try {
+    items = JSON.parse(order.items);
+  } catch (error) {
+    console.error('Invalid order items JSON while generating receipt', order.id, error);
+    throw new Error('Não foi possível ler os itens do pedido aprovado.');
+  }
+  if (!Array.isArray(items)) throw new Error('Os itens do pedido aprovado estão inválidos.');
+
+  const headers = new Headers({
+    ...NO_STORE,
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename="pedido-${order.id.slice(0, 8)}.pdf"`,
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+  });
+  addCorsHeaders(headers, origin);
+  return new Response(createOrderReceiptPdf({ ...order, items }), { status: 200, headers });
+}
+
+/** Rotas administrativas de pedidos. Retorna null quando a rota não é deste módulo. */
+export async function handleOrdersAdmin(request, env, url, origin, secret) {
+  if (url.pathname === '/api/admin/orders' && request.method === 'GET') {
+    const view = url.searchParams.get('view') || 'pending';
+    if (!['pending', 'history'].includes(view)) {
+      return responseJson({ error: 'Selecione a lista de pedidos pendentes ou do histórico.' }, 400, origin);
+    }
+    const result = await env.DB.prepare(
+      view === 'pending'
+        ? `SELECT orders.*, units.name AS unit_name
+           FROM orders JOIN units ON units.id = orders.unit_id
+           WHERE orders.status = 'pending'
+           ORDER BY orders.created_at, orders.id LIMIT 100`
+        : `SELECT orders.*, units.name AS unit_name
+           FROM orders JOIN units ON units.id = orders.unit_id
+           WHERE orders.status IN ('approved', 'rejected', 'cancelled')
+           ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`,
+    ).all();
+    return responseJson({
+      orders: (result.results || []).map((order) => {
+        let items;
+        try {
+          items = JSON.parse(order.items);
+        } catch (error) {
+          console.error('Invalid order items JSON', order.id, error);
+          throw new Error('Não foi possível ler os itens de um pedido.');
+        }
+        if (!Array.isArray(items)) throw new Error('Os itens de um pedido estão inválidos.');
+        return {
+          id: order.id,
+          unitId: order.unit_id,
+          unitName: order.unit_name,
+          customerName: order.customer_name,
+          customerPhone: order.customer_phone,
+          items,
+          notes: order.notes,
+          fulfillment: order.fulfillment,
+          deliveryAddress: order.delivery_address,
+          subtotalCents: order.subtotal_cents,
+          deliveryFeeCents: order.delivery_fee_cents ?? null,
+          status: order.status,
+          paymentStatus: order.payment_status,
+          createdAt: order.created_at,
+          statusUpdatedAt: order.status_updated_at,
+        };
+      }),
+    }, 200, origin);
+  }
+
+  const orderReceiptLinkMatch = url.pathname.match(/^\/api\/admin\/orders\/([a-f0-9-]{36})\/receipt-link$/i);
+  if (orderReceiptLinkMatch && request.method === 'POST') {
+    const orderId = orderReceiptLinkMatch[1];
+    const order = await env.DB.prepare('SELECT status FROM orders WHERE id = ?').bind(orderId).first();
+    if (!order) return responseJson({ error: 'Pedido não encontrado.' }, 404, origin);
+    if (order.status !== 'approved') {
+      return responseJson({ error: 'O PDF só pode ser gerado para pedidos aprovados.' }, 409, origin);
+    }
+    const { token, expiresAt } = await createOrderReceiptToken(orderId, secret);
+    const receiptUrl = new URL(`/api/order-receipts/${orderId}.pdf`, url.origin);
+    receiptUrl.searchParams.set('token', token);
+    return responseJson({ url: receiptUrl.toString(), expiresAt }, 201, origin, {
+      'Cache-Control': 'private, no-store, max-age=0',
+      'Referrer-Policy': 'no-referrer',
+    });
+  }
+
+  const orderActionMatch = url.pathname.match(/^\/api\/admin\/orders\/([a-f0-9-]{36})\/(approve|reject|cancel)$/i);
+  if (orderActionMatch && request.method === 'POST') {
+    const [, orderId, rawAction] = orderActionMatch;
+    const action = rawAction.toLowerCase();
+    const current = await env.DB.prepare('SELECT id, fulfillment, status, subtotal_cents FROM orders WHERE id = ?')
+      .bind(orderId).first();
+    if (!current) return responseJson({ error: 'Pedido não encontrado.' }, 404, origin);
+
+    const updatedAt = Date.now();
+    let result;
+    if (action === 'approve') {
+      if (current.status !== 'pending') {
+        return responseJson({ error: 'Somente pedidos pendentes podem ser aprovados.' }, 409, origin);
+      }
+      const body = await readJson(request);
+      let deliveryFeeCents = null;
+      if (current.fulfillment === 'delivery') {
+        if (!body || !Number.isSafeInteger(body.deliveryFeeCents) || body.deliveryFeeCents < 0
+          || !Number.isSafeInteger(current.subtotal_cents + body.deliveryFeeCents)) {
+          return responseJson({ error: 'Informe o frete combinado em centavos; use 0 se não houver cobrança.' }, 400, origin);
+        }
+        deliveryFeeCents = body.deliveryFeeCents;
+      } else if (!body || body.deliveryFeeCents !== undefined) {
+        return responseJson({ error: 'Pedidos para retirada não aceitam valor de frete.' }, 400, origin);
+      }
+      result = await env.DB.prepare(
+        `UPDATE orders SET status = 'approved', delivery_fee_cents = ?, status_updated_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      ).bind(deliveryFeeCents, updatedAt, orderId).run();
+    } else if (action === 'reject') {
+      if (current.status !== 'pending') {
+        return responseJson({ error: 'Somente pedidos pendentes podem ser rejeitados.' }, 409, origin);
+      }
+      result = await env.DB.prepare(
+        `UPDATE orders SET status = 'rejected', status_updated_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      ).bind(updatedAt, orderId).run();
+    } else {
+      if (!['pending', 'approved'].includes(current.status)) {
+        return responseJson({ error: 'Somente pedidos pendentes ou aprovados podem ser cancelados.' }, 409, origin);
+      }
+      result = await env.DB.prepare(
+        `UPDATE orders SET status = 'cancelled', status_updated_at = ?
+         WHERE id = ? AND status IN ('pending', 'approved')`,
+      ).bind(updatedAt, orderId).run();
+    }
+    if (!result.meta?.changes) {
+      return responseJson({ error: 'O pedido foi alterado por outra ação. Atualize a lista antes de continuar.' }, 409, origin);
+    }
+    return responseJson({
+      ok: true,
+      status: action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'cancelled',
+      statusUpdatedAt: updatedAt,
+    }, 200, origin);
+  }
+
+  return null;
+}

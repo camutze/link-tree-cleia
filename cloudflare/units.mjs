@@ -1,0 +1,115 @@
+// Lojas: slugs, links personalizados e origem de entrega.
+import { isHttpsUrl, readJson, responseJson } from './http.mjs';
+
+export const RESERVED_UNIT_SLUGS = new Set([
+  'api', 'assets', 'cardapio', 'css', 'favicon', 'index', 'linktree', 'media', 'pages', 'script', 'src',
+]);
+
+export function validUnitSlug(value) {
+  return typeof value === 'string'
+    && value.length <= 50
+    && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
+    && !RESERVED_UNIT_SLUGS.has(value);
+}
+
+export function validateCustomLinks(value) {
+  if (!Array.isArray(value) || value.length > 20) {
+    return 'Cada loja pode ter até 20 botões personalizados.';
+  }
+  for (const link of value) {
+    if (!link || typeof link.title !== 'string' || !link.title.trim() || link.title.trim().length > 60
+      || typeof link.url !== 'string' || link.url.length > 500 || !isHttpsUrl(link.url.trim())
+      || typeof link.icon !== 'string' || !/^[a-z0-9-]{1,40}$/i.test(link.icon)) {
+      return 'Informe um nome, link HTTPS e ícone válido para cada botão personalizado.';
+    }
+  }
+  return null;
+}
+
+/** Rotas administrativas de lojas. Retorna null quando a rota não é deste módulo. */
+export async function handleUnitsAdmin(request, env, url, origin) {
+  if (url.pathname === '/api/admin/units' && request.method === 'GET') {
+    const result = await env.DB.prepare(
+      'SELECT id, delivery_origin_address FROM units ORDER BY position, name',
+    ).all();
+    return responseJson({ units: result.results || [] }, 200, origin);
+  }
+
+  if (url.pathname === '/api/admin/units' && request.method === 'POST') {
+    const body = await readJson(request);
+    if (!body || typeof body.nome !== 'string' || !body.nome.trim() || body.nome.length > 80) {
+      return responseJson({ error: 'Informe o nome da loja com até 80 caracteres.' }, 400, origin);
+    }
+    if (!validUnitSlug(body.slug)) {
+      return responseJson({ error: 'O link da loja deve usar letras minúsculas, números e hífens, sem espaços.' }, 400, origin);
+    }
+    const id = crypto.randomUUID();
+    const created = await env.DB.prepare(
+      'INSERT INTO units (id, name, position, slug) VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM units), ?) ON CONFLICT(slug) DO NOTHING RETURNING id, slug',
+    ).bind(id, body.nome.trim(), body.slug).first();
+    if (!created) return responseJson({ error: 'Esse endereço já está sendo usado por outra loja.' }, 409, origin);
+    return responseJson({ id: created.id, slug: created.slug }, 201, origin);
+  }
+
+  const unitMatch = url.pathname.match(/^\/api\/admin\/units\/([a-z0-9-]+)$/i);
+  if (unitMatch && request.method === 'PUT') {
+    const body = await readJson(request);
+    if (!body || typeof body.whatsapp !== 'string') {
+      return responseJson({ error: 'Informe um número de WhatsApp válido.' }, 400, origin);
+    }
+    const submittedNumber = body.whatsapp.trim();
+    let whatsapp = submittedNumber.replace(/\D/g, '');
+    if (submittedNumber && !whatsapp) {
+      return responseJson({ error: 'Informe um número de WhatsApp válido.' }, 400, origin);
+    }
+    if (whatsapp.length === 10 || whatsapp.length === 11) whatsapp = `55${whatsapp}`;
+    if (whatsapp && !/^[1-9]\d{9,14}$/.test(whatsapp)) {
+      return responseJson({ error: 'O número deve ter de 10 a 15 dígitos, incluindo o código do país.' }, 400, origin);
+    }
+    const urlFields = ['locationUrl', 'instagramUrl', 'delivery99Url', 'ifoodUrl', 'yoogaUrl', 'facebookUrl'];
+    const urlValues = [];
+    for (const field of urlFields) {
+      const value = body[field];
+      if (value === undefined) {
+        urlValues.push(null);
+        continue;
+      }
+      if (typeof value !== 'string' || value.length > 500 || (value.trim() && !isHttpsUrl(value.trim()))) {
+        return responseJson({ error: 'Os links da unidade devem ser URLs HTTPS válidas.' }, 400, origin);
+      }
+      urlValues.push(value.trim());
+    }
+    let customLinksJson = null;
+    if (body.customLinks !== undefined) {
+      const customLinksError = validateCustomLinks(body.customLinks);
+      if (customLinksError) return responseJson({ error: customLinksError }, 400, origin);
+      customLinksJson = JSON.stringify(body.customLinks.map((link) => ({
+        title: link.title.trim(),
+        url: link.url.trim(),
+        icon: link.icon.trim(),
+      })));
+    }
+    let deliveryOriginAddress = null;
+    if (body.deliveryOriginAddress !== undefined) {
+      if (typeof body.deliveryOriginAddress !== 'string' || body.deliveryOriginAddress.length > 300) {
+        return responseJson({ error: 'O endereço de origem deve ter até 300 caracteres.' }, 400, origin);
+      }
+      deliveryOriginAddress = body.deliveryOriginAddress.trim();
+    }
+    const result = await env.DB.prepare(
+      'UPDATE units SET whatsapp = ?, location_url = COALESCE(?, location_url), instagram_url = COALESCE(?, instagram_url), delivery99_url = COALESCE(?, delivery99_url), ifood_url = COALESCE(?, ifood_url), yooga_url = COALESCE(?, yooga_url), facebook_url = COALESCE(?, facebook_url), custom_links = COALESCE(?, custom_links), delivery_origin_address = COALESCE(?, delivery_origin_address) WHERE id = ?',
+    )
+      .bind(
+        whatsapp,
+        ...urlValues,
+        customLinksJson,
+        deliveryOriginAddress,
+        unitMatch[1],
+      )
+      .run();
+    if (!result.meta?.changes) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
+    return responseJson({ ok: true }, 200, origin);
+  }
+
+  return null;
+}

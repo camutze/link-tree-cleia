@@ -403,7 +403,8 @@ test('admin size rows are validated and the product list shows the starting pric
 test('WhatsApp order message includes manual freight note and route without requiring a phone', () => {
   const context = loadScript('../script/cardapio.js', {
     URLSearchParams,
-    window: { location: { search: '' } },
+    URL,
+    window: { location: { search: '', origin: 'https://cleia.example' } },
   });
   vm.runInContext(
     "unidades = [{ id: 'store-1', nome: 'Loja', whatsapp: '5541999991234' }]; state.unidadeId = 'store-1'",
@@ -427,6 +428,7 @@ test('WhatsApp order message includes manual freight note and route without requ
   assert.match(message, /Rua de destino, 123/);
   assert.ok(message.includes(routeUrl));
   assert.doesNotMatch(message, /WhatsApp para contato|12 km|Distância pela rota/);
+  assert.ok(message.includes('Para a loja aprovar (requer login): https://cleia.example/pages/admin?aprovar=12345678-abcd'));
 });
 
 test('store landing starts Google sign-in directly and labels the store list', () => {
@@ -843,4 +845,51 @@ test('admin orders are sorted by time and grouped by day', () => {
 
   const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
   assert.match(html, /id="order-sort"[\s\S]*value="oldest"[\s\S]*value="newest"/);
+});
+
+test('approval link approves a pickup order only after the admin session is ready', async () => {
+  const orderId = '11111111-2222-4333-8444-555555555555';
+  const requests = [];
+  const feedback = [];
+  const rows = {};
+  const context = loadScript('../script/admin.js', {
+    URLSearchParams,
+    URL,
+    window: { location: { search: `?aprovar=${orderId.toUpperCase()}`, href: `https://cleia.example/pages/admin?aprovar=${orderId}` }, history: { replaceState(_s, _t, url) { feedback.push(`url:${url}`); } } },
+    document: {
+      addEventListener() {},
+      querySelector(selector) {
+        const match = selector.match(/data-order-row="([^"]+)"/);
+        if (match) {
+          rows[match[1]] ||= { classList: { add() {} }, scrollIntoView() {}, querySelector: () => ({ focus() { rows.focused = true; } }) };
+          return rows[match[1]];
+        }
+        return null;
+      },
+    },
+  });
+  assert.equal(vm.runInContext('adminState.approvalLinkOrderId', context), orderId);
+  let pending = [{ id: orderId, fulfillment: 'pickup', customerName: 'Ana', status: 'pending' }];
+  context.refreshOrders = async (view) => {
+    vm.runInContext(`adminState.orders = ${JSON.stringify(view === 'pending' ? pending : [{ id: orderId, status: 'approved' }])}`, context);
+  };
+  context.adminRequest = async (path, options) => { requests.push([path, options.method, options.body]); return {}; };
+  context.showFeedback = (message) => feedback.push(message);
+
+  await context.handleApprovalLink();
+  assert.deepEqual(requests, [[`/api/admin/orders/${orderId}/approve`, 'POST', '{}']]);
+  assert.ok(feedback.some((message) => /aprovado pelo link/.test(message)));
+  assert.ok(feedback.some((message) => message === 'url:https://cleia.example/pages/admin'));
+
+  // O link é consumido: chamar de novo não aprova outra vez.
+  await context.handleApprovalLink();
+  assert.equal(requests.length, 1);
+
+  // Entrega precisa do frete: o link só abre o pedido.
+  vm.runInContext(`adminState.approvalLinkOrderId = '${orderId}'`, context);
+  pending = [{ id: orderId, fulfillment: 'delivery', customerName: 'Ana', status: 'pending' }];
+  await context.handleApprovalLink();
+  assert.equal(requests.length, 1);
+  assert.equal(rows.focused, true);
+  assert.match(feedback.at(-1), /frete combinado/);
 });

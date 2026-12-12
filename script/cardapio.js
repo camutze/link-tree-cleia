@@ -505,6 +505,12 @@ function renderBag() {
   refreshIcons();
 }
 
+function orderApprovalUrl(orderId) {
+  const url = new URL('/pages/admin', window.location.origin);
+  url.searchParams.set('aprovar', orderId);
+  return url.href;
+}
+
 function buildWhatsAppUrl(order) {
   const unit = unidadeAtiva();
   const lines = order.items.map((item) =>
@@ -531,6 +537,8 @@ function buildWhatsAppUrl(order) {
     ...(order.notes ? ['', `Observações: ${order.notes}`] : []),
     '',
     'Este pedido foi registrado como pendente. Por favor, confirme a disponibilidade e combine os próximos passos do pedido. 😊',
+    '',
+    `Para a loja aprovar (requer login): ${orderApprovalUrl(order.id)}`,
   ].join('\n');
   return `https://wa.me/${unit.whatsapp}?text=${encodeURIComponent(msg)}`;
 }

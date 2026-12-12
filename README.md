@@ -9,15 +9,15 @@ O painel gerencia lojas, catálogo e disponibilidade. O cardápio é carregado s
 ## Pedidos e entrega
 
 - O cliente escolhe retirada ou entrega. Para entrega, informa o endereço em texto livre; a loja cadastra manualmente a origem no painel.
-- O pedido é salvo como pendente e o subtotal é recalculado no Worker. A mensagem inicial para WhatsApp inclui endereço, frete “a combinar” e link de rota de carro no Google Maps.
+- O pedido é salvo como pendente e o subtotal é recalculado no Worker. A mensagem inicial para WhatsApp inclui endereço, frete “a combinar”, link de rota de carro no Google Maps e o link “Para a loja aprovar”, que só funciona com o login Google da loja.
 - A referência de 7 km é apenas orientação para conferência humana: não há cálculo de distância nem rejeição automática. Maps URLs não precisam de API key.
 - Telefone é opcional em pedidos imediatos. Agendamento e a obrigatoriedade condicional do telefone ainda não foram implementados.
 - O cliente precisa revisar e enviar a mensagem inicial; o navegador não consegue confirmar o envio.
 - A tela administrativa de pendentes/histórico permite aprovar, rejeitar ou cancelar por ação humana autenticada. Na aprovação de entrega, o painel exige registrar o frete combinado em reais (inclusive R$ 0,00); para retirada não há frete. A confirmação fica preparada para revisão e envio manual, nunca é enviada automaticamente.
 - Pedido aprovado pode gerar um PDF térmico de 80 mm com link assinado válido por 7 dias (sem armazenamento extra). Cancelar o pedido invalida o link.
-- Agendamento, pagamento e Google Agenda continuam como etapas futuras (veja o plano em [AGENTS.md](./AGENTS.md)).
+- Agendamento, pagamento e Google Agenda continuam como etapas futuras (veja [TAREFAS.md](./TAREFAS.md)).
 
-**Não configure faturamento nem chaves de Maps.** As migrations `0009_orders_and_delivery.sql` e `0010_order_decisions.sql` foram aplicadas ao D1 remoto; o fluxo público e o painel administrativo de pedidos estão publicados. Novas migrations remotas e publicações exigem confirmação explícita do banco e do impacto.
+**Não configure faturamento nem chaves de Maps.** Novas migrations remotas e publicações exigem confirmação explícita do banco e do impacto.
 
 ## Painel, login e segurança
 
@@ -44,11 +44,4 @@ O Worker `link-tree-cleia` usa o domínio `https://cleia.camutze.com`, D1 e R2 `
 
 ## Arquivos principais
 
-- [cloudflare/worker.mjs](./cloudflare/worker.mjs) — API, autenticação e backups.
-- [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) — PDF térmico dos pedidos aprovados.
-- [cloudflare/migrations/](./cloudflare/migrations/) — schema D1.
-- [pages/stores.html](./pages/stores.html), [script/stores.js](./script/stores.js) — raiz e seletor de lojas.
-- [linktree.html](./linktree.html), [script/links.js](./script/links.js) — template público e links.
-- [pages/cardapio.html](./pages/cardapio.html), [script/cardapio.js](./script/cardapio.js) — cardápio e pedidos.
-- [pages/admin.html](./pages/admin.html), [script/admin.js](./script/admin.js) — painel.
-- [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs) — testes do Worker.
+Mapa completo em [AGENTS.md](./AGENTS.md#arquivos-principais). Resumo: a API está em [cloudflare/](./cloudflare/) (um módulo por assunto, entrada em `worker.mjs`), as páginas em [pages/](./pages/) e [linktree.html](./linktree.html), os scripts em [script/](./script/) e os testes em [tests/](./tests/).

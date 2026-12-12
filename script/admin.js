@@ -1,4 +1,11 @@
 const adminApiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '') || '';
+// Link enviado na mensagem do cliente: /pages/admin?aprovar=<id do pedido>.
+function readApprovalLinkOrderId(search = '') {
+  if (!search) return '';
+  const orderId = new URLSearchParams(search).get('aprovar') || '';
+  return /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(orderId) ? orderId.toLowerCase() : '';
+}
+
 function readStoredOrderSort() {
   try {
     return globalThis.localStorage?.getItem('labolaria-order-sort') === 'newest' ? 'newest' : 'oldest';
@@ -15,6 +22,7 @@ const adminState = {
   orders: [],
   orderView: 'pending',
   orderSort: readStoredOrderSort(),
+  approvalLinkOrderId: readApprovalLinkOrderId(window.location?.search),
   receiptLinks: {},
   editingProductId: '',
   imageKey: '',
@@ -465,6 +473,60 @@ function renderOrders() {
   }).join('');
 }
 
+function highlightOrder(orderId) {
+  const row = document.querySelector(`[data-order-row="${orderId}"]`);
+  if (!row) return null;
+  row.classList.add('ring-2', 'ring-bolaria-olive');
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return row;
+}
+
+function clearApprovalLinkFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('aprovar');
+    window.history.replaceState(null, '', url);
+  } catch {
+    // Sem histórico disponível: o link continua na barra, mas não aprova de novo (o pedido deixa de estar pendente).
+  }
+}
+
+// Aprova pelo link da mensagem. Só roda depois do login Google: a sessão autenticada
+// é a decisão humana. Entrega ainda exige o frete combinado, então só abre o pedido.
+async function handleApprovalLink() {
+  const orderId = adminState.approvalLinkOrderId;
+  if (!orderId) return;
+  adminState.approvalLinkOrderId = '';
+  clearApprovalLinkFromUrl();
+  const shortId = orderId.slice(0, 8);
+
+  await refreshOrders('pending');
+  const order = adminState.orders.find((item) => item.id === orderId);
+  if (!order) {
+    await refreshOrders('history');
+    const decided = adminState.orders.find((item) => item.id === orderId);
+    if (decided) {
+      highlightOrder(orderId);
+      showFeedback(`O pedido #${shortId} já está ${orderStatusLabel(decided.status).toLowerCase()}.`, decided.status !== 'approved');
+    } else {
+      showFeedback(`O pedido #${shortId} do link não foi encontrado.`, true);
+    }
+    return;
+  }
+  if (order.fulfillment === 'delivery') {
+    highlightOrder(orderId)?.querySelector('[data-delivery-fee]')?.focus();
+    showFeedback(`Pedido #${shortId} é de entrega: informe o frete combinado e toque em Aprovar.`);
+    return;
+  }
+  await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  showFeedback(`Pedido #${shortId} de ${order.customerName} aprovado pelo link. Revise a mensagem de confirmação no histórico.`);
+  await refreshOrders('history');
+  highlightOrder(orderId);
+}
+
 async function refreshOrders(view = adminState.orderView) {
   const result = await adminRequest(`/api/admin/orders?view=${encodeURIComponent(view)}`);
   if (!Array.isArray(result.orders)) throw new Error('O servidor retornou uma lista de pedidos inválida.');
@@ -907,6 +969,7 @@ async function handleGoogleCredential(credential) {
   showFeedback(`Acesso autorizado para ${result.email}.`);
   await refreshMenu();
   await refreshOrders();
+  await handleApprovalLink();
 }
 
 async function initializeGoogleSignIn() {
@@ -1150,6 +1213,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       await refreshMenu();
       try {
         await refreshOrders();
+        await handleApprovalLink();
       } catch (error) {
         showFeedback(error.message, true);
       }
