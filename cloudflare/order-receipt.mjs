@@ -209,6 +209,14 @@ export function createOrderReceiptPdf(order) {
   addText(`Aprovado em ${formatReceiptDate(order.status_updated_at)}`, { size: 8, centered: true });
   addSpacer(4);
 
+  // Encomenda: para quando é, em destaque (o rótulo vem pronto de orders.mjs, ex.: "sáb 19/12 · 9h–12h").
+  if (order.scheduled_label) {
+    addBar('AGENDADO', 11);
+    addSpacer(3);
+    addText(order.scheduled_label.replace(/^\S+/, (weekday) => weekday.toUpperCase()), { size: 13, bold: true, centered: true });
+    addSpacer(4);
+  }
+
   // Destino: quem recebe (e onde, na entrega) em letra grande, para o motoboy ou o balcão.
   addBar(isDelivery ? 'ENTREGA' : 'RETIRADA NA LOJA', 11);
   addSpacer(3);

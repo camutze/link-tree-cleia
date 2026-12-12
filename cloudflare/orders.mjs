@@ -413,7 +413,10 @@ export async function handleOrderReceipt(env, url, origin, orderId) {
     'X-Robots-Tag': 'noindex, nofollow',
   });
   addCorsHeaders(headers, origin);
-  return new Response(createOrderReceiptPdf({ ...order, items }), { status: 200, headers });
+  const scheduled_label = order.scheduled_date
+    ? scheduledLabel(normalizeScheduleConfig(order.unit_schedule_config), order.scheduled_date, order.scheduled_slot)
+    : '';
+  return new Response(createOrderReceiptPdf({ ...order, items, scheduled_label }), { status: 200, headers });
 }
 
 /** Rotas administrativas de pedidos. Retorna null quando a rota não é deste módulo. */

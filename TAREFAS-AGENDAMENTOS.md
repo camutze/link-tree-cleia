@@ -27,7 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T01 a T10 feitas e publicadas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T11.
+**Andamento (12/12/2026):** T01 a T13 feitas e publicadas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T14.
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
@@ -149,7 +149,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Teste:** um pedido agendado no mock aparece em `view=pending` com `scheduledLabel` igual a `'sáb 19/12 · 9h–12h'` (use uma data fixa e um `schedule_config` com essa faixa).
 - **Publicar:** não.
 
-### [ ] T11 · Lista `view=scheduled`
+### [x] T11 · Lista `view=scheduled`
 - **Arquivo:** [cloudflare/orders.mjs](./cloudflare/orders.mjs), começo de `handleOrdersAdmin`.
 - **Passos:**
   1. Aceite `view=scheduled` e atualize a validação e a mensagem de erro.
@@ -157,7 +157,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 - **Mock e teste:** pedido agendado para amanhã aparece; pedido de ontem não aparece; pedido não agendado não aparece.
 - **Publicar:** não.
 
-### [ ] T12 · Fechar caixa não apaga encomendas futuras (crítico)
+### [x] T12 · Fechar caixa não apaga encomendas futuras (crítico)
 - **Arquivo:** [cloudflare/orders.mjs](./cloudflare/orders.mjs), bloco `POST /api/admin/orders/close`.
 - **Passo:** troque o `WHERE` do `UPDATE orders SET closed_at = ?` pelo do PLANO §6 (Fechamento), que exclui as aprovadas com `scheduled_date > hoje`. O `purge` não muda.
 - **Mock:** o handler de `UPDATE orders SET closed_at = ?` precisa aplicar a mesma regra.
@@ -167,7 +167,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
   - o `purge` apaga só essas duas, e a encomenda de amanhã continua no banco.
 - **Publicar:** não.
 
-### [ ] T13 · PDF com a data agendada
+### [x] T13 · PDF com a data agendada
 - **Arquivos:** [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) e [cloudflare/orders.mjs](./cloudflare/orders.mjs) (`handleOrderReceipt`).
 - **Passos:**
   1. Em `handleOrderReceipt`, junte `units.schedule_config` na query e passe `scheduled_label` (calculado com `scheduledLabel`) dentro do objeto enviado a `createOrderReceiptPdf`.

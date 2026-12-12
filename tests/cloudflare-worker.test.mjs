@@ -2206,3 +2206,35 @@ test('T12: closing the register never closes nor purges approved orders schedule
   const list = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=scheduled', { headers }), env);
   assert.deepEqual((await list.json()).orders.map((order) => order.id).sort(), ['future-approved', 'future-pending']);
 });
+
+test('T13: the receipt shows the scheduled date and slot in a highlighted bar', async () => {
+  const { createOrderReceiptPdf } = await import('../cloudflare/order-receipt.mjs');
+  const hex = (text) => [...text].map((character) => {
+    const code = character === '–' ? 150 : character.charCodeAt(0);
+    return code.toString(16).padStart(2, '0');
+  }).join('').toUpperCase();
+  const base = {
+    id: 'x', unit_name: 'Loja', customer_name: 'Ana', customer_phone: '', fulfillment: 'pickup', delivery_address: '',
+    created_at: Date.UTC(2026, 11, 12, 12), status_updated_at: Date.UTC(2026, 11, 12, 13),
+    items: [{ quantity: 1, name: 'Bolo', lineTotalCents: 5000 }], notes: '', subtotal_cents: 5000,
+  };
+  const scheduled = new TextDecoder().decode(createOrderReceiptPdf({ ...base, scheduled_label: 'sáb 19/12 · 9h–12h' }));
+  assert.match(scheduled, new RegExp(`q 1 g BT /F2 11 Tf [^<]*<${hex('AGENDADO')}>`));
+  assert.match(scheduled, new RegExp(`/F2 13 Tf [^<]*<${hex('SÁB 19/12 · 9h–12h')}>`));
+  assert.ok(scheduled.indexOf(hex('AGENDADO')) < scheduled.indexOf(hex('RETIRADA NA LOJA')));
+  const plain = new TextDecoder().decode(createOrderReceiptPdf(base));
+  assert.ok(!plain.includes(hex('AGENDADO')));
+
+  // O Worker monta o rótulo a partir da agenda da loja ao servir o PDF.
+  const env = createEnv();
+  const config = JSON.stringify({ ...JSON.parse(SCHEDULE_ON), slots: [{ id: '09-12', label: 'Manhã', capacity: 5 }] });
+  env.DB.units.push({ id: 'store-1', name: 'Loja', schedule_config: config });
+  const orderId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  env.DB.orders.push({ ...makeOrderRecord({ id: orderId, status: 'approved' }), scheduled_date: '2026-12-19', scheduled_slot: '09-12' });
+  const token = await login(env);
+  const link = await (await worker.fetch(new Request(`https://api.example.workers.dev/api/admin/orders/${orderId}/receipt-link`, {
+    method: 'POST', headers: { Origin: origin, Authorization: `Bearer ${token}` },
+  }), env)).json();
+  const pdf = new TextDecoder().decode(await (await worker.fetch(new Request(link.url), env)).arrayBuffer());
+  assert.ok(pdf.includes(hex('SÁB 19/12 · Manhã')));
+});
