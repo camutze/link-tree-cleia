@@ -363,7 +363,7 @@ test('root serves the generic template and only created slugs resolve as stores'
   });
   const root = await worker.fetch(new Request('https://api.example.workers.dev/'), env);
   assert.equal(root.status, 200);
-  assert.deepEqual(assetPaths, ['/pages/stores.html']);
+  assert.deepEqual(assetPaths, ['/pages/stores']);
 
   env.DB.units.push({
     id: 'store-1',
@@ -381,7 +381,7 @@ test('root serves the generic template and only created slugs resolve as stores'
   const page = await worker.fetch(new Request('https://api.example.workers.dev/minha-loja'), env);
   assert.equal(page.status, 200);
   assert.equal(await page.text(), 'shared Linktree template');
-  assert.deepEqual(assetPaths, ['/pages/stores.html', '/linktree']);
+  assert.deepEqual(assetPaths, ['/pages/stores', '/linktree']);
 
   const noPresetStore = await worker.fetch(new Request('https://api.example.workers.dev/hauer'), env);
   assert.equal(noPresetStore.status, 404);

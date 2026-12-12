@@ -943,6 +943,9 @@ test('selected size keeps its contrast on hover and the home logo links to the o
   // O hover não pode trocar o fundo do tamanho escolhido (a letra branca sumia).
   assert.match(css, /\.size-option\[aria-checked='true'\],\s*\.size-option\[aria-checked='true'\]:hover:not\(:disabled\)\s*\{[^}]*background: var\(--accent\);[^}]*color: white;/);
   assert.match(stores, /<a href="https:\/\/labolaria\.com\.br\/" target="_blank" rel="noopener" aria-label="Site oficial da La Bolaria[^"]*"[^>]*>\s*<img src="\.\.\/src\/logo\.png" alt="Logo La Bolaria"/);
+  // A logo pequena do topo também leva ao site oficial.
+  assert.match(stores, /<a href="https:\/\/labolaria\.com\.br\/" target="_blank" rel="noopener" class="[^"]*" aria-label="Site oficial da La Bolaria[^"]*">\s*<img src="\.\.\/src\/logo\.png" alt="" width="52"/);
+  assert.doesNotMatch(stores, /aria-label="La Bolaria — página inicial"/);
 });
 
 test('logout clears the admin session and redirects to root', () => {

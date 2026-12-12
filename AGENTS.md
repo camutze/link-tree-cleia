@@ -8,7 +8,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - Todas as lojas compartilham categorias, produtos, preços e disponibilidade. Links e configurações são individuais por loja.
 - O Linktree é um template único e passa a loja ao cardápio; não adicionar seletor de loja ao cardápio.
 - Botões públicos sem URL ficam ocultos.
-- Aprovação ou rejeição de pedidos é sempre decisão humana explícita. Abrir o link “Para a loja aprovar” com a conta Google vinculada conta como decisão humana (pedidos de entrega ainda exigem o frete). Pagamento nunca aprova pedido.
+- Aprovação ou rejeição de pedidos é sempre decisão humana explícita. Abrir o link “Para a loja aprovar” com a conta Google vinculada conta como decisão humana (pedidos de entrega ainda exigem o frete). Pagamento online está fora do escopo por enquanto.
 
 ## Estado implementado
 
@@ -37,7 +37,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - **Nunca publique código que não esteja commitado e enviado ao `origin/main`.** Em 12/12/2026 o PDF de pedidos foi publicado sem commit e teve de ser recuperado do bundle da Cloudflare. `npm run deploy:worker` recusa publicar com a árvore suja.
 - Testes: `npm test` (`node --test`). Antes de concluir, rode testes relevantes, `git diff --check` e revise `git diff`/`git status`.
 - Deploy: `npm run deploy:worker`. Migrations remotas: `npm run db:migrate:remote`, somente após confirmar explicitamente conta, banco, migration pendente e impacto.
-- Para futuras alterações, não aplicar migrations remotas nem publicar sem confirmação explícita do usuário. Não configurar faturamento ou chaves pagas de Maps.
+- **Fase atual (desde 12/12/2026): o projeto ainda não está em uso real.** O usuário dispensou a confirmação para publicar (`npm run deploy:worker`) e para aplicar migrations remotas. Continua obrigatório: commit e push antes do deploy, backup do D1 antes de migration e conferir produção depois. Quando a loja passar a usar o site de verdade, volte a pedir confirmação. Não configurar faturamento ou chaves pagas de Maps.
 - Não configure as variáveis Google somente pelo painel Cloudflare: `wrangler deploy` as substitui pelos valores em `[vars]`. Nunca grave secrets no código ou documentação.
 - O site publica a raiz do repositório como arquivos estáticos; tudo que não deve ser público precisa estar no [.assetsignore](./.assetsignore) (inclui `*.md`, `cloudflare/`, `tests/`).
 - Atualizações de CSS/JS exigem incrementar `?v=N` no HTML correspondente. Não revertir alterações preexistentes do worktree.

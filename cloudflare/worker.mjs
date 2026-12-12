@@ -81,7 +81,8 @@ export default {
       if (request.method === 'GET') {
         if (url.pathname === '/') {
           if (!env.ASSETS) return responseJson({ error: 'O serviço de páginas está indisponível.' }, 503, origin);
-          return env.ASSETS.fetch(new Request(new URL('/pages/stores.html', url), request));
+          // Caminho sem `.html`: com `.html` o serviço de páginas redireciona e a barra mostraria /pages/stores.
+          return env.ASSETS.fetch(new Request(new URL('/pages/stores', url), request));
         }
 
         const storeMatch = url.pathname.match(/^\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/);
