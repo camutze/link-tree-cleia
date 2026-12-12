@@ -15,6 +15,8 @@ const adminState = {
 const admin$ = (selector) => document.querySelector(selector);
 const adminFormValue = (form, name) => form.elements.namedItem(name).value;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_PRODUCT_SIZES = 10;
+const DEFAULT_SIZE_NAMES = ['Baby', 'Médio', 'Grande'];
 const UNIT_LINK_FIELDS = [
   { name: 'whatsapp', label: 'WhatsApp', type: 'tel', icon: 'whatsapp', placeholder: '(41) 98452-5572' },
   { name: 'locationUrl', label: 'Localização', type: 'url', icon: 'google-maps', placeholder: 'Link do Google Maps' },
@@ -102,7 +104,7 @@ function renderProductList() {
       </div>
       <div class="min-w-0 flex-1">
         <p class="truncate font-semibold">${escapeAdminHtml(product.nome)}</p>
-        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${product.preco == null ? 'Sem preço' : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(product.preco)}<span data-product-availability> · ${product.disponivel ? 'Disponível' : 'Indisponível'}</span></p>
+        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${productPriceSummary(product)}<span data-product-availability> · ${product.disponivel ? 'Disponível' : 'Indisponível'}</span></p>
       </div>
       <div class="flex w-full items-center justify-end gap-1 sm:w-auto">
         <button type="button" data-edit-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">Editar</button>
@@ -111,6 +113,83 @@ function renderProductList() {
       </div>
     </article>
   `).join('');
+}
+
+function formatAdminPrice(value) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+}
+
+function productPriceSummary(product) {
+  const sizes = product.tamanhos || [];
+  if (sizes.length) {
+    const lowest = Math.min(...sizes.map((size) => size.preco));
+    return `${sizes.length} ${sizes.length === 1 ? 'tamanho' : 'tamanhos'} · a partir de ${formatAdminPrice(lowest)}`;
+  }
+  return product.preco == null ? 'Sem preço' : formatAdminPrice(product.preco);
+}
+
+/* ---------- Tamanhos do produto ---------- */
+
+/** Valida as linhas de tamanho do formulário e devolve o formato da API. */
+function collectProductSizes(rows) {
+  const filled = rows.filter((row) => row.nome.trim() || String(row.preco).trim());
+  if (filled.length > MAX_PRODUCT_SIZES) throw new Error(`Cadastre no máximo ${MAX_PRODUCT_SIZES} tamanhos.`);
+  const names = new Set();
+  return filled.map((row) => {
+    const nome = row.nome.trim();
+    if (!nome || nome.length > 40) throw new Error('Dê um nome com até 40 caracteres para cada tamanho.');
+    if (names.has(nome.toLowerCase())) throw new Error(`O tamanho "${nome}" está repetido.`);
+    names.add(nome.toLowerCase());
+    const raw = String(row.preco).trim();
+    const preco = Number(raw);
+    if (raw === '' || !Number.isFinite(preco) || preco < 0 || preco > 100000
+      || Math.abs(preco * 100 - Math.round(preco * 100)) > 1e-6) {
+      throw new Error(`Informe o preço do tamanho "${nome}" entre R$ 0,00 e R$ 100.000,00.`);
+    }
+    return { ...(row.id ? { id: row.id } : {}), nome, preco, disponivel: row.disponivel !== false };
+  });
+}
+
+function sizeRowHtml(size = {}) {
+  return `
+    <div data-size-row data-size-id="${escapeAdminHtml(size.id || '')}" class="flex flex-wrap items-center gap-2 rounded-xl bg-bolaria-sageLight/50 p-2">
+      <input data-size-name aria-label="Nome do tamanho" maxlength="40" placeholder="Ex.: Médio" value="${escapeAdminHtml(size.nome || '')}" class="min-w-0 flex-1 rounded-lg border border-bolaria-sage/40 px-2.5 py-2 text-sm" />
+      <input data-size-price aria-label="Preço do tamanho em reais" type="number" min="0" max="100000" step="0.01" placeholder="R$" value="${size.preco ?? ''}" class="w-24 rounded-lg border border-bolaria-sage/40 px-2.5 py-2 text-sm" />
+      <label class="flex items-center gap-1 text-xs font-semibold"><input data-size-available type="checkbox" ${size.disponivel === false ? '' : 'checked'} class="h-4 w-4 accent-bolaria-olive" /> Disponível</label>
+      <button type="button" data-remove-size class="rounded-full px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50" aria-label="Remover tamanho">Remover</button>
+    </div>`;
+}
+
+function readSizeRows() {
+  return [...admin$('#size-rows').querySelectorAll('[data-size-row]')].map((row) => ({
+    id: row.dataset.sizeId || '',
+    nome: row.querySelector('[data-size-name]').value,
+    preco: row.querySelector('[data-size-price]').value,
+    disponivel: row.querySelector('[data-size-available]').checked,
+  }));
+}
+
+function updatePriceFieldForSizes() {
+  const hasSizes = admin$('#size-rows').querySelector('[data-size-row]') !== null;
+  const price = admin$('#product-form').elements.namedItem('preco');
+  price.required = !hasSizes;
+  price.disabled = hasSizes;
+  admin$('#add-default-sizes').classList.toggle('hidden', hasSizes);
+}
+
+function renderSizeRows(sizes = []) {
+  admin$('#size-rows').innerHTML = sizes.map(sizeRowHtml).join('');
+  updatePriceFieldForSizes();
+}
+
+function addSizeRows(sizes) {
+  const container = admin$('#size-rows');
+  if (container.querySelectorAll('[data-size-row]').length + sizes.length > MAX_PRODUCT_SIZES) {
+    throw new Error(`Cadastre no máximo ${MAX_PRODUCT_SIZES} tamanhos.`);
+  }
+  container.insertAdjacentHTML('beforeend', sizes.map(sizeRowHtml).join(''));
+  updatePriceFieldForSizes();
+  container.querySelector('[data-size-row]:last-child [data-size-name]')?.focus();
 }
 
 function renderCategoryOptions(selectedId = '') {
@@ -468,6 +547,7 @@ function resetProductForm() {
   admin$('#cancel-product-edit').classList.add('hidden');
   admin$('#image-preview').classList.add('hidden');
   admin$('#image-preview img').removeAttribute('src');
+  renderSizeRows();
   admin$('#new-product').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
@@ -483,6 +563,7 @@ function editProduct(product) {
   form.elements.namedItem('tags').value = (product.tags || []).join(', ');
   form.elements.namedItem('disponivel').checked = product.disponivel !== false;
   form.elements.namedItem('image').value = '';
+  renderSizeRows(product.tamanhos || []);
   admin$('#product-form-title').textContent = 'Editar produto';
   admin$('#cancel-product-edit').classList.remove('hidden');
   admin$('#image-preview').classList.toggle('hidden', !adminState.imageUrl);
@@ -558,9 +639,10 @@ async function convertImageToWebP(file) {
 async function saveProduct(event) {
   event.preventDefault();
   const form = event.currentTarget;
+  const tamanhos = collectProductSizes(readSizeRows());
   const rawPrice = adminFormValue(form, 'preco').trim();
-  const parsedPrice = Number(rawPrice);
-  if (rawPrice === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 100000) {
+  const parsedPrice = tamanhos.length ? Math.min(...tamanhos.map((size) => size.preco)) : Number(rawPrice);
+  if (!tamanhos.length && (rawPrice === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 100000)) {
     throw new Error('Informe o preço do produto entre R$ 0,00 e R$ 100.000,00.');
   }
 
@@ -579,6 +661,7 @@ async function saveProduct(event) {
     categoria: adminFormValue(form, 'categoria'),
     descricao: adminFormValue(form, 'descricao').trim(),
     preco: parsedPrice,
+    tamanhos,
     tags: adminFormValue(form, 'tags').split(',').map((tag) => tag.trim()).filter(Boolean),
     imageKey: adminState.imageKey,
     disponivel: form.elements.namedItem('disponivel').checked,
@@ -962,6 +1045,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     showFeedback('Você saiu do painel.');
   });
   admin$('#new-product').addEventListener('click', resetProductForm);
+  admin$('#add-size').addEventListener('click', () => {
+    try { addSizeRows([{}]); } catch (error) { showFeedback(error.message, true); }
+  });
+  admin$('#add-default-sizes').addEventListener('click', () => {
+    try { addSizeRows(DEFAULT_SIZE_NAMES.map((nome) => ({ nome }))); } catch (error) { showFeedback(error.message, true); }
+  });
+  admin$('#size-rows').addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-remove-size]');
+    if (!remove) return;
+    remove.closest('[data-size-row]').remove();
+    updatePriceFieldForSizes();
+  });
   admin$('#cancel-product-edit').addEventListener('click', resetProductForm);
   admin$('#remove-image').addEventListener('click', () => {
     adminState.imageKey = '';

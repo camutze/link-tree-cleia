@@ -30,7 +30,7 @@
       },
     };
   </script>
-  <link rel="stylesheet" href="../css/style.css?v=6" />
+  <link rel="stylesheet" href="../css/style.css?v=7" />
 </head>
 <body class="min-h-screen bg-bolaria-cream font-sans text-bolaria-forest">
   <header class="border-b border-bolaria-sage/20 bg-white">
@@ -143,12 +143,21 @@
               </label>
               <div class="grid grid-cols-2 gap-3">
                 <label class="block text-sm font-semibold">Preço (R$)
-                  <input name="preco" type="number" min="0" max="100000" step="0.01" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 px-3 py-2.5 font-normal" />
+                  <input name="preco" type="number" min="0" max="100000" step="0.01" required class="mt-1 w-full rounded-xl border border-bolaria-sage/40 px-3 py-2.5 font-normal disabled:bg-bolaria-sageLight/60 disabled:text-bolaria-forest/40" />
                 </label>
                 <label class="block text-sm font-semibold">Tags
                   <input name="tags" placeholder="Clássico, Mais pedido" class="mt-1 w-full rounded-xl border border-bolaria-sage/40 px-3 py-2.5 font-normal" />
                 </label>
               </div>
+              <fieldset class="rounded-2xl border border-bolaria-sage/30 p-3">
+                <legend class="px-1 text-sm font-semibold">Tamanhos <span class="font-normal text-bolaria-forest/60">(opcional)</span></legend>
+                <p class="text-xs text-bolaria-forest/60">Com tamanhos, o cliente escolhe um ao adicionar no pedido e cada tamanho tem seu preço. O campo Preço acima deixa de ser usado.</p>
+                <div id="size-rows" class="mt-2 space-y-2"></div>
+                <div class="mt-2 flex flex-wrap gap-2">
+                  <button id="add-size" type="button" class="rounded-full border border-bolaria-sage px-3 py-1.5 text-xs font-semibold hover:bg-bolaria-sageLight">+ Adicionar tamanho</button>
+                  <button id="add-default-sizes" type="button" class="rounded-full border border-bolaria-sage px-3 py-1.5 text-xs font-semibold hover:bg-bolaria-sageLight">Usar Baby, Médio e Grande</button>
+                </div>
+              </fieldset>
               <label class="block text-sm font-semibold">Foto (JPG, PNG ou WebP; até 5 MB antes da conversão automática)
                 <input name="image" type="file" accept="image/jpeg,image/png,image/webp" class="mt-1 block w-full text-sm font-normal file:mr-3 file:rounded-full file:border-0 file:bg-bolaria-sageLight file:px-4 file:py-2 file:font-semibold file:text-bolaria-forest" />
               </label>
@@ -194,6 +203,6 @@
   </main>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/admin.js?v=13"></script>
+  <script src="../script/admin.js?v=14"></script>
 </body>
 </html>

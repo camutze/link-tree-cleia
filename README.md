@@ -4,7 +4,7 @@
 
 Cada loja é criada no painel e acessada pelo slug escolhido (`/<slug>`). A raiz lista somente lojas existentes; não há lojas padrão. Todas compartilham o catálogo, enquanto WhatsApp, localização, Instagram, Facebook, 99, iFood, Yooga e botões personalizados são configurados por loja. O Linktree usa um único template e passa a loja escolhida ao cardápio, sem seletor adicional.
 
-O painel gerencia lojas, catálogo e disponibilidade. O cardápio é carregado somente do cadastro (`/api/menu`) e inclui busca, filtros, fotos, sacola e subtotal; produtos sem foto mostram o ícone e a cor da categoria. Botões públicos sem URL ficam ocultos.
+O painel gerencia lojas, catálogo e disponibilidade. O cardápio é carregado somente do cadastro (`/api/menu`) e inclui busca, filtros, fotos, sacola e subtotal; produtos sem foto mostram o ícone e a cor da categoria. Produtos podem ter até 10 tamanhos (ex.: Baby, Médio, Grande), cada um com preço e disponibilidade; o cliente escolhe o tamanho no card antes de adicionar. Botões públicos sem URL ficam ocultos.
 
 ## Pedidos e entrega
 

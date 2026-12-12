@@ -34,7 +34,8 @@ function clarear(hex, p) {
 const state = {
   categoria: 'todos',
   busca: '',
-  sacola: {}, // { [id]: quantidade }; restaurada de localStorage após carregar o catálogo
+  sacola: {}, // { [chave]: quantidade }; chave = id do produto ou "produto|tamanho"
+  tamanhoEscolhido: {}, // { [id do produto]: id do tamanho selecionado no card }
   unidadeId: requestedUnitId(),
 };
 let orderSubmitting = false;
@@ -52,15 +53,47 @@ function refreshIcons() {
 }
 
 /* ---------- Sacola (persistida no navegador) ---------- */
+/* ---------- Produtos com tamanhos ---------- */
+function bagKey(productId, sizeId = '') {
+  return sizeId ? `${productId}|${sizeId}` : productId;
+}
+
+/** Resolve uma chave da sacola para produto, tamanho, nome e preço; null se não puder ser pedida. */
+function bagEntry(key) {
+  const [productId, sizeId = ''] = key.split('|');
+  const product = bolos.find((b) => b.id === productId);
+  if (!product || product.disponivel === false) return null;
+  const sizes = product.tamanhos || [];
+  if (!sizes.length) {
+    return sizeId || !isValidPrice(product.preco)
+      ? null
+      : { key, product, size: null, nome: product.nome, preco: product.preco };
+  }
+  const size = sizes.find((candidate) => candidate.id === sizeId);
+  if (!size || size.disponivel === false || !isValidPrice(size.preco)) return null;
+  return { key, product, size, nome: `${product.nome} · ${size.nome}`, preco: size.preco };
+}
+
+function availableSizes(product) {
+  return (product.tamanhos || []).filter((size) => size.disponivel !== false && isValidPrice(size.preco));
+}
+
+/** Tamanho selecionado no card: o escolhido pelo cliente ou o primeiro disponível. */
+function selectedSize(product) {
+  const sizes = availableSizes(product);
+  return sizes.find((size) => size.id === state.tamanhoEscolhido[product.id]) || sizes[0] || null;
+}
+
+function isOrderable(product) {
+  return product.disponivel !== false && ((product.tamanhos || []).length ? availableSizes(product).length > 0 : true);
+}
+
 function loadBag() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     const valid = {};
-    for (const [id, qtd] of Object.entries(raw)) {
-      const bolo = bolos.find((b) => b.id === id);
-      if (bolo && isValidPrice(bolo.preco) && bolo.disponivel !== false && Number.isInteger(qtd) && qtd > 0) {
-        valid[id] = Math.min(qtd, 99);
-      }
+    for (const [key, qtd] of Object.entries(raw)) {
+      if (bagEntry(key) && Number.isInteger(qtd) && qtd > 0) valid[key] = Math.min(qtd, 99);
     }
     return valid;
   } catch {
@@ -81,18 +114,18 @@ function bagCount() {
 }
 
 function bagSubtotalCents() {
-  return Object.entries(state.sacola).reduce((sum, [id, quantity]) => {
-    const product = bolos.find((item) => item.id === id);
-    return sum + (product ? Math.round(product.preco * 100) * quantity : 0);
+  return Object.entries(state.sacola).reduce((sum, [key, quantity]) => {
+    const entry = bagEntry(key);
+    return sum + (entry ? Math.round(entry.preco * 100) * quantity : 0);
   }, 0);
 }
 
-function setQty(id, qtd) {
+function setQty(key, qtd) {
   const next = Math.max(0, Math.min(99, qtd));
-  if (next === 0) delete state.sacola[id];
-  else state.sacola[id] = next;
+  if (next === 0) delete state.sacola[key];
+  else state.sacola[key] = next;
   saveBag();
-  updateCardAction(id);
+  updateCardAction(key.split('|')[0]);
   renderBag();
 }
 
@@ -149,28 +182,58 @@ function filteredBolos() {
 
 /* ---------- Cards ---------- */
 function actionHtml(bolo) {
-  if (bolo.disponivel === false) {
+  if (!isOrderable(bolo)) {
     return `<span class="rounded-full bg-bolaria-sageLight px-4 py-2 text-xs font-semibold uppercase tracking-wide text-bolaria-forest/60">Indisponível</span>`;
   }
-  const qtd = state.sacola[bolo.id] || 0;
+  const size = selectedSize(bolo);
+  const key = bagKey(bolo.id, size?.id);
+  const label = size ? `${bolo.nome} (${size.nome})` : bolo.nome;
+  const qtd = state.sacola[key] || 0;
   if (!qtd) {
     return `
-      <button type="button" data-add="${bolo.id}"
+      <button type="button" data-add="${escapeHtml(key)}"
         class="flex items-center gap-1.5 rounded-full bg-bolaria-gold px-4 py-2.5 text-sm font-bold text-bolaria-oliveDark shadow-sm shadow-bolaria-gold/40 transition hover:-translate-y-0.5 hover:bg-[#EBC377] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-oliveDark focus-visible:ring-offset-2"
-        aria-label="Adicionar ${escapeHtml(bolo.nome)} ao pedido">
+        aria-label="Adicionar ${escapeHtml(label)} ao pedido">
         <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i> Adicionar
       </button>`;
   }
   return `
-    <div class="flex items-center gap-1 rounded-full bg-bolaria-creamWarm p-1 ring-1 ring-bolaria-creamBorder" role="group" aria-label="Quantidade de ${escapeHtml(bolo.nome)}">
-      <button type="button" data-dec="${bolo.id}" class="flex h-9 w-9 items-center justify-center rounded-full bg-white text-bolaria-oliveDark shadow-sm transition hover:bg-bolaria-oliveDark hover:text-white" aria-label="Diminuir">
+    <div class="flex items-center gap-1 rounded-full bg-bolaria-creamWarm p-1 ring-1 ring-bolaria-creamBorder" role="group" aria-label="Quantidade de ${escapeHtml(label)}">
+      <button type="button" data-dec="${escapeHtml(key)}" class="flex h-9 w-9 items-center justify-center rounded-full bg-white text-bolaria-oliveDark shadow-sm transition hover:bg-bolaria-oliveDark hover:text-white" aria-label="Diminuir">
         <i data-lucide="${qtd === 1 ? 'trash-2' : 'minus'}" class="h-4 w-4" aria-hidden="true"></i>
       </button>
       <span class="pop w-8 text-center text-sm font-bold text-bolaria-oliveDark" aria-live="polite">${qtd}</span>
-      <button type="button" data-inc="${bolo.id}" class="flex h-9 w-9 items-center justify-center rounded-full bg-bolaria-olive text-white shadow-sm transition hover:bg-bolaria-oliveDark" aria-label="Aumentar">
+      <button type="button" data-inc="${escapeHtml(key)}" class="flex h-9 w-9 items-center justify-center rounded-full bg-bolaria-olive text-white shadow-sm transition hover:bg-bolaria-oliveDark" aria-label="Aumentar">
         <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
       </button>
     </div>`;
+}
+
+/** Botões de tamanho (rádio) do card; vazio para produto de preço único. */
+function sizePickerHtml(bolo) {
+  const sizes = bolo.tamanhos || [];
+  if (!sizes.length) return '';
+  const chosen = selectedSize(bolo);
+  return `
+    <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Tamanho de ${escapeHtml(bolo.nome)}">
+      ${sizes.map((size) => {
+        const available = size.disponivel !== false && isValidPrice(size.preco);
+        const checked = chosen?.id === size.id;
+        const inBag = state.sacola[bagKey(bolo.id, size.id)] || 0;
+        return `
+          <button type="button" role="radio" aria-checked="${checked}" ${available ? '' : 'disabled'}
+            data-size-product="${escapeHtml(bolo.id)}" data-size="${escapeHtml(size.id)}"
+            class="size-option rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold">
+            <span class="block">${escapeHtml(size.nome)}${inBag ? ` · ${inBag}×` : ''}</span>
+            <span class="block font-normal ${available ? '' : 'line-through'}">${isValidPrice(size.preco) ? formatCurrency(size.preco) : ''}</span>
+          </button>`;
+      }).join('')}
+    </div>`;
+}
+
+function priceLabel(bolo) {
+  const size = selectedSize(bolo);
+  return formatCurrency(size ? size.preco : bolo.preco);
 }
 
 function cardHtml(bolo, index) {
@@ -192,10 +255,11 @@ function cardHtml(bolo, index) {
           <h3 class="mt-1 font-serif text-xl font-semibold leading-snug text-bolaria-oliveDark">${escapeHtml(bolo.nome)}</h3>
           ${bolo.descricao ? `<p class="mt-1.5 text-sm leading-relaxed text-bolaria-forest/70">${escapeHtml(bolo.descricao)}</p>` : ''}
         </div>
-        <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span class="text-sm font-semibold text-bolaria-oliveDark">${formatCurrency(bolo.preco)}</span>
-          <div class="flex flex-wrap items-center gap-2">
-            <div data-action="${bolo.id}">${actionHtml(bolo)}</div>
+        <div class="mt-auto space-y-3 pt-1">
+          <div data-sizes="${escapeHtml(bolo.id)}">${sizePickerHtml(bolo)}</div>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <span data-price="${escapeHtml(bolo.id)}" class="text-sm font-semibold text-bolaria-oliveDark">${priceLabel(bolo)}</span>
+            <div data-action="${escapeHtml(bolo.id)}">${actionHtml(bolo)}</div>
           </div>
         </div>
       </div>
@@ -361,13 +425,18 @@ async function loadRemoteMenu() {
   }
 }
 
-function updateCardAction(id) {
-  const slot = document.querySelector(`[data-action="${CSS.escape(id)}"]`);
-  const bolo = bolos.find((b) => b.id === id);
-  if (slot && bolo) {
-    slot.innerHTML = actionHtml(bolo);
-    refreshIcons();
-  }
+/** Atualiza tamanhos, preço e botão de quantidade de um card. */
+function updateCardAction(productId) {
+  const bolo = bolos.find((b) => b.id === productId);
+  if (!bolo) return;
+  const selector = (name) => document.querySelector(`[data-${name}="${CSS.escape(productId)}"]`);
+  const action = selector('action');
+  if (action) action.innerHTML = actionHtml(bolo);
+  const sizes = selector('sizes');
+  if (sizes) sizes.innerHTML = sizePickerHtml(bolo);
+  const price = selector('price');
+  if (price) price.textContent = priceLabel(bolo);
+  refreshIcons();
 }
 
 /* ---------- Sacola / pedido ---------- */
@@ -396,7 +465,9 @@ function renderBag() {
   } else {
     list.innerHTML = ids
       .map((id) => {
-        const b = bolos.find((x) => x.id === id);
+        const entry = bagEntry(id);
+        if (!entry) return '';
+        const b = entry.product;
         const qtd = state.sacola[id];
         const cat = categorias.find((c) => c.id === b.categoria);
         return `
@@ -406,15 +477,15 @@ function renderBag() {
             </span>
             <div class="min-w-0 flex-1">
               <p class="line-clamp-2 font-serif font-semibold leading-tight text-bolaria-oliveDark">${escapeHtml(b.nome)}</p>
-              <p class="mt-0.5 text-xs font-semibold" style="color:${cat?.cor}">${escapeHtml(cat?.nome || '')}</p>
-              <p class="mt-0.5 text-xs text-bolaria-forest/60">${formatCurrency(b.preco)} cada</p>
+              <p class="mt-0.5 text-xs font-semibold" style="color:${cat?.cor}">${escapeHtml(entry.size ? `Tamanho ${entry.size.nome}` : cat?.nome || '')}</p>
+              <p class="mt-0.5 text-xs text-bolaria-forest/60">${formatCurrency(entry.preco)} cada</p>
             </div>
             <div class="flex items-center gap-1 rounded-full bg-bolaria-creamWarm p-1">
-              <button type="button" data-dec="${id}" class="flex h-8 w-8 items-center justify-center rounded-full bg-white text-bolaria-oliveDark hover:bg-bolaria-oliveDark hover:text-white" aria-label="Diminuir ${escapeHtml(b.nome)}">
+              <button type="button" data-dec="${escapeHtml(id)}" class="flex h-8 w-8 items-center justify-center rounded-full bg-white text-bolaria-oliveDark hover:bg-bolaria-oliveDark hover:text-white" aria-label="Diminuir ${escapeHtml(entry.nome)}">
                 <i data-lucide="${qtd === 1 ? 'trash-2' : 'minus'}" class="h-3.5 w-3.5"></i>
               </button>
               <span class="w-6 text-center text-sm font-bold">${qtd}</span>
-              <button type="button" data-inc="${id}" class="flex h-8 w-8 items-center justify-center rounded-full bg-bolaria-olive text-white hover:bg-bolaria-oliveDark" aria-label="Aumentar ${escapeHtml(b.nome)}">
+              <button type="button" data-inc="${escapeHtml(id)}" class="flex h-8 w-8 items-center justify-center rounded-full bg-bolaria-olive text-white hover:bg-bolaria-oliveDark" aria-label="Aumentar ${escapeHtml(entry.nome)}">
                 <i data-lucide="plus" class="h-3.5 w-3.5"></i>
               </button>
             </div>
@@ -529,14 +600,20 @@ function bindEvents() {
   });
 
   document.addEventListener('click', (e) => {
+    const sizeButton = e.target.closest('[data-size]');
     const add = e.target.closest('[data-add]');
     const inc = e.target.closest('[data-inc]');
     const dec = e.target.closest('[data-dec]');
-    if (add) {
-      const id = add.dataset.add;
-      setQty(id, 1);
-      showToast(`${bolos.find((b) => b.id === id).nome} adicionado ao pedido 🍰`);
-      document.querySelector(`[data-action="${CSS.escape(id)}"] [data-inc]`)?.focus();
+    if (sizeButton) {
+      const productId = sizeButton.dataset.sizeProduct;
+      state.tamanhoEscolhido[productId] = sizeButton.dataset.size;
+      updateCardAction(productId);
+      document.querySelector(`[data-sizes="${CSS.escape(productId)}"] [data-size="${CSS.escape(sizeButton.dataset.size)}"]`)?.focus();
+    } else if (add) {
+      const key = add.dataset.add;
+      setQty(key, 1);
+      showToast(`${bagEntry(key)?.nome || 'Produto'} adicionado ao pedido 🍰`);
+      document.querySelector(`[data-action="${CSS.escape(key.split('|')[0])}"] [data-inc]`)?.focus();
     } else if (inc) {
       setQty(inc.dataset.inc, (state.sacola[inc.dataset.inc] || 0) + 1);
     } else if (dec) {
@@ -555,7 +632,7 @@ function bindEvents() {
     const ids = Object.keys(state.sacola);
     state.sacola = {};
     saveBag();
-    ids.forEach(updateCardAction);
+    new Set(ids.map((key) => key.split('|')[0])).forEach(updateCardAction);
     renderBag();
   });
 
@@ -606,7 +683,10 @@ async function submitOrder() {
         address: fulfillment === 'delivery' ? $('#delivery-address').value.trim() : '',
         addressDetails: fulfillment === 'delivery' ? $('#delivery-address-details').value.trim() : '',
         notes: $('#bag-notes').value.trim(),
-        items: Object.entries(state.sacola).map(([productId, quantity]) => ({ productId, quantity })),
+        items: Object.entries(state.sacola).map(([key, quantity]) => {
+          const [productId, variantId] = key.split('|');
+          return variantId ? { productId, variantId, quantity } : { productId, quantity };
+        }),
       }),
     });
     let order;
@@ -620,6 +700,7 @@ async function submitOrder() {
     state.sacola = {};
     saveBag();
     renderBag();
+    renderGrid();
     if (popup.closed) {
       throw new Error(`Pedido #${order.id.slice(0, 8)} registrado, mas a guia do WhatsApp foi fechada. Entre em contato com a loja para confirmar.`);
     }

@@ -318,6 +318,73 @@ test('cardapio restores priced, available bag items and shows the category icon 
   assert.match(photo, /<img src="https:\/\/cleia\.example\/media\/a\.webp"/);
 });
 
+test('cardapio keeps one card per product and stores each chosen size separately in the bag', async () => {
+  const storage = {
+    'labolaria-store-1:sacola': JSON.stringify({ 'cake-1|v-baby': 1, 'cake-1|v-medio': 2, 'cake-1': 1, 'cake-1|sumiu': 1 }),
+  };
+  const { context } = loadMenuScript({
+    storage,
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        units: [],
+        categories: [{ id: 'c-1', nome: 'Bolos', icone: 'cake', cor: '#688048' }],
+        products: [{
+          id: 'cake-1', nome: 'Bolo de Cenoura', categoria: 'c-1', preco: 22, disponivel: true, imagem: '',
+          tamanhos: [
+            { id: 'v-baby', nome: 'Baby', preco: 22, disponivel: true },
+            { id: 'v-medio', nome: 'Médio', preco: 26, disponivel: false },
+            { id: 'v-grande', nome: 'Grande', preco: 36, disponivel: true },
+          ],
+        }],
+      }),
+    }),
+  });
+  await context.loadRemoteMenu();
+  // Só o tamanho disponível e existente sobrevive; produto com tamanhos não aceita chave sem tamanho.
+  assert.equal(JSON.stringify(vm.runInContext('state.sacola', context)), JSON.stringify({ 'cake-1|v-baby': 1 }));
+
+  const product = vm.runInContext('bolos[0]', context);
+  assert.equal(vm.runInContext('selectedSize(bolos[0]).id', context), 'v-baby');
+  const picker = context.sizePickerHtml(product);
+  assert.equal((picker.match(/role="radio"/g) || []).length, 3);
+  assert.match(picker, /data-size="v-medio"[\s\S]*?<\/button>/);
+  assert.match(picker, /disabled\s+data-size-product="cake-1" data-size="v-medio"/);
+
+  vm.runInContext("state.tamanhoEscolhido['cake-1'] = 'v-grande'", context);
+  assert.equal(context.priceLabel(product).replace(/\s/g, ' '), 'R$ 36,00');
+  assert.match(context.actionHtml(product), /data-add="cake-1\|v-grande"/);
+  vm.runInContext("state.sacola['cake-1|v-grande'] = 2", context);
+  assert.equal(context.bagSubtotalCents(), 2200 + 2 * 3600);
+  assert.equal(context.bagEntry('cake-1|v-grande').nome, 'Bolo de Cenoura · Grande');
+  assert.equal(context.bagEntry('cake-1|v-medio'), null);
+});
+
+test('admin size rows are validated and the product list shows the starting price', () => {
+  const context = loadScript('../script/admin.js');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context.collectProductSizes([
+      { id: 'v-1', nome: ' Baby ', preco: '22', disponivel: true },
+      { id: '', nome: 'Grande', preco: '36.5', disponivel: false },
+      { id: '', nome: '', preco: '', disponivel: true },
+    ]))),
+    [
+      { id: 'v-1', nome: 'Baby', preco: 22, disponivel: true },
+      { nome: 'Grande', preco: 36.5, disponivel: false },
+    ],
+  );
+  assert.equal(context.collectProductSizes([{ nome: 'Pote', preco: '0.29' }])[0].preco, 0.29);
+  assert.throws(() => context.collectProductSizes([{ nome: 'Baby', preco: '1' }, { nome: 'baby', preco: '2' }]), /repetido/);
+  assert.throws(() => context.collectProductSizes([{ nome: 'Baby', preco: '' }]), /preço do tamanho "Baby"/);
+  assert.throws(() => context.collectProductSizes([{ nome: '', preco: '10' }]), /nome/);
+  assert.throws(() => context.collectProductSizes([{ nome: 'Baby', preco: '1.234' }]), /preço/);
+  assert.match(
+    context.productPriceSummary({ preco: 22, tamanhos: [{ preco: 36 }, { preco: 22 }, { preco: 26 }] }).replace(/\s/g, ' '),
+    /^3 tamanhos · a partir de R\$ 22,00$/,
+  );
+  assert.match(context.productPriceSummary({ preco: 15, tamanhos: [] }).replace(/\s/g, ' '), /^R\$ 15,00$/);
+});
+
 test('WhatsApp order message includes manual freight note and route without requiring a phone', () => {
   const context = loadScript('../script/cardapio.js', {
     URLSearchParams,

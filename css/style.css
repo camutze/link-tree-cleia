@@ -181,6 +181,26 @@ body {
   transform: scale(1.05);
 }
 
+/* Seletor de tamanho no card (usa a cor da categoria em --accent) */
+.size-option {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--bolaria-forest, #3D5237);
+  background: white;
+}
+.size-option:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, white);
+}
+.size-option[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+}
+.size-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 /* Chips de filtro: cada categoria com sua cor (--chip) */
 .chip {
   --chip: var(--bolaria-olive);

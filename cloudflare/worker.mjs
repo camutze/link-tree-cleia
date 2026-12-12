@@ -16,6 +16,9 @@ const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
 const ORDER_REQUEST_LIMIT = 30;
 const MAX_ORDER_BODY_BYTES = 16 * 1024;
 const MAX_ORDER_ITEMS = 50;
+const MAX_PRODUCT_VARIANTS = 10;
+const MAX_ORDER_ITEM_NAME = 170;
+const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ORDER_RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RESERVED_UNIT_SLUGS = new Set([
   'api', 'assets', 'cardapio', 'css', 'favicon', 'index', 'linktree', 'media', 'pages', 'script', 'src',
@@ -315,7 +318,16 @@ function parseTags(value) {
     .slice(0, 10);
 }
 
-function productForClient(row, apiOrigin) {
+function variantForClient(row) {
+  return {
+    id: row.id,
+    nome: row.name,
+    preco: row.price_cents / 100,
+    disponivel: row.available === 1,
+  };
+}
+
+function productForClient(row, apiOrigin, variants = []) {
   let tags = [];
   try { tags = JSON.parse(row.tags || '[]'); } catch { console.error('Invalid product tags JSON', row.id); }
   const imageName = typeof row.image_key === 'string' && row.image_key.startsWith('products/')
@@ -331,15 +343,27 @@ function productForClient(row, apiOrigin) {
     imagem: imageName ? `${apiOrigin}/media/${encodeURIComponent(imageName)}` : '',
     imageKey: row.image_key || '',
     disponivel: row.available === 1,
+    tamanhos: variants.map(variantForClient),
   };
 }
 
+function groupVariants(rows) {
+  const byProduct = new Map();
+  for (const row of rows || []) {
+    if (!byProduct.has(row.product_id)) byProduct.set(row.product_id, []);
+    byProduct.get(row.product_id).push(row);
+  }
+  return byProduct;
+}
+
 async function getMenu(env, apiOrigin) {
-  const [categoryResult, productResult, unitResult] = await Promise.all([
+  const [categoryResult, productResult, unitResult, variantResult] = await Promise.all([
     env.DB.prepare('SELECT id, name, icon, shape, color, description, position FROM categories ORDER BY position, name').all(),
     env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
     env.DB.prepare('SELECT id, name, slug, whatsapp, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, custom_links, delivery_origin_address FROM units ORDER BY position, name').all(),
+    env.DB.prepare('SELECT id, product_id, name, price_cents, available, position FROM product_variants ORDER BY position, name').all(),
   ]);
+  const variantsByProduct = groupVariants(variantResult.results);
   return {
     categories: (categoryResult.results || []).map((row) => ({
       id: row.id,
@@ -348,7 +372,8 @@ async function getMenu(env, apiOrigin) {
       cor: row.color,
       descricao: row.description,
     })),
-    products: (productResult.results || []).map((row) => productForClient(row, apiOrigin)),
+    products: (productResult.results || []).map((row) =>
+      productForClient(row, apiOrigin, variantsByProduct.get(row.id))),
     units: (unitResult.results || []).map((row) => {
       let customLinks = [];
       try { customLinks = JSON.parse(row.custom_links || '[]'); } catch { console.error('Invalid custom store links JSON', row.id); }
@@ -415,12 +440,15 @@ function validateOrderItems(value) {
   }
   const seen = new Set();
   for (const item of value) {
+    const key = `${item?.productId}:${item?.variantId ?? ''}`;
     if (!item || typeof item.productId !== 'string' || !item.productId.trim()
-      || item.productId.length > 100 || !Number.isSafeInteger(item.quantity)
-      || item.quantity < 1 || item.quantity > 99 || seen.has(item.productId)) {
+      || item.productId.length > 100
+      || (item.variantId !== undefined && (typeof item.variantId !== 'string' || !item.variantId || item.variantId.length > 100))
+      || !Number.isSafeInteger(item.quantity)
+      || item.quantity < 1 || item.quantity > 99 || seen.has(key)) {
       return 'Os produtos ou quantidades do pedido são inválidos.';
     }
-    seen.add(item.productId);
+    seen.add(key);
   }
   return null;
 }
@@ -433,32 +461,54 @@ function normalizeCustomerPhone(value) {
 }
 
 async function getOrderProducts(env, items) {
-  const ids = items.map((item) => item.productId);
+  const ids = [...new Set(items.map((item) => item.productId))];
   const placeholders = ids.map(() => '?').join(', ');
-  const result = await env.DB.prepare(
-    `SELECT id, name, price_cents, available FROM products WHERE id IN (${placeholders})`,
-  ).bind(...ids).all();
+  const [result, variantResult] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, name, price_cents, available FROM products WHERE id IN (${placeholders})`,
+    ).bind(...ids).all(),
+    env.DB.prepare(
+      `SELECT id, product_id, name, price_cents, available FROM product_variants WHERE product_id IN (${placeholders})`,
+    ).bind(...ids).all(),
+  ]);
   const products = new Map((result.results || []).map((product) => [product.id, product]));
-  if (products.size !== items.length) {
+  if (products.size !== ids.length) {
     return { error: 'Um ou mais produtos não estão mais disponíveis no cardápio.' };
   }
+  const variantsByProduct = groupVariants(variantResult.results);
   const snapshots = [];
   let subtotalCents = 0;
   for (const item of items) {
     const product = products.get(item.productId);
-    if (product.available !== 1 || !Number.isSafeInteger(product.price_cents) || product.price_cents < 0) {
+    if (product.available !== 1) {
       return { error: `O produto "${product.name}" está indisponível para pedidos.` };
     }
-    const lineTotalCents = product.price_cents * item.quantity;
+    const variants = variantsByProduct.get(product.id) || [];
+    let variant = null;
+    if (variants.length) {
+      variant = variants.find((candidate) => candidate.id === item.variantId);
+      if (!variant) return { error: `Escolha um tamanho válido para "${product.name}".` };
+      if (variant.available !== 1) {
+        return { error: `O tamanho "${variant.name}" de "${product.name}" está indisponível.` };
+      }
+    } else if (item.variantId !== undefined) {
+      return { error: `O produto "${product.name}" não tem opções de tamanho.` };
+    }
+    const unitPriceCents = variant ? variant.price_cents : product.price_cents;
+    if (!Number.isSafeInteger(unitPriceCents) || unitPriceCents < 0) {
+      return { error: `O produto "${product.name}" está indisponível para pedidos.` };
+    }
+    const lineTotalCents = unitPriceCents * item.quantity;
     if (!Number.isSafeInteger(lineTotalCents) || !Number.isSafeInteger(subtotalCents + lineTotalCents)) {
       return { error: 'O valor total do pedido excede o limite permitido.' };
     }
     subtotalCents += lineTotalCents;
     snapshots.push({
       productId: product.id,
-      name: product.name,
+      ...(variant ? { variantId: variant.id, variantName: variant.name } : {}),
+      name: variant ? `${product.name} · ${variant.name}` : product.name,
       quantity: item.quantity,
-      unitPriceCents: product.price_cents,
+      unitPriceCents,
       lineTotalCents,
     });
   }
@@ -579,11 +629,52 @@ function validateProduct(body) {
   if (typeof body.nome !== 'string' || !body.nome.trim() || body.nome.length > 120) return 'Informe um nome com até 120 caracteres.';
   if (typeof body.categoria !== 'string' || !body.categoria) return 'Selecione uma categoria.';
   if (typeof body.descricao !== 'string' || body.descricao.length > 500) return 'A descrição deve ter até 500 caracteres.';
-  if (typeof body.preco !== 'number' || !Number.isFinite(body.preco) || body.preco < 0 || body.preco > 100000) {
+  if (body.tamanhos !== undefined) {
+    if (!Array.isArray(body.tamanhos) || body.tamanhos.length > MAX_PRODUCT_VARIANTS) {
+      return `Cadastre no máximo ${MAX_PRODUCT_VARIANTS} tamanhos.`;
+    }
+    const names = new Set();
+    for (const variant of body.tamanhos) {
+      const name = typeof variant?.nome === 'string' ? variant.nome.trim() : '';
+      if (!name || name.length > 40 || names.has(name.toLowerCase())) {
+        return 'Cada tamanho precisa de um nome único com até 40 caracteres.';
+      }
+      if (!validPrice(variant.preco)) return `Informe um preço válido para o tamanho "${name}".`;
+      if (variant.disponivel !== undefined && typeof variant.disponivel !== 'boolean') return 'Disponibilidade do tamanho inválida.';
+      if (variant.id !== undefined && (typeof variant.id !== 'string' || !UUID_PATTERN.test(variant.id))) return 'Tamanho inválido.';
+      names.add(name.toLowerCase());
+    }
+  }
+  if (!body.tamanhos?.length && !validPrice(body.preco)) {
     return 'Informe um preço válido. Use 0 se o produto for gratuito.';
   }
   if (body.imageKey && !/^products\/[a-f0-9-]+\.(jpg|png|webp)$/.test(body.imageKey)) return 'Imagem inválida.';
   return null;
+}
+
+function validPrice(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100000;
+}
+
+/** Linhas de tamanho prontas para gravar e o preço "a partir de" do produto. */
+function productVariantRows(body, existingIds = new Set()) {
+  const variants = (body.tamanhos || []).map((variant, position) => ({
+    id: variant.id && existingIds.has(variant.id) ? variant.id : crypto.randomUUID(),
+    name: variant.nome.trim(),
+    priceCents: Math.round(variant.preco * 100),
+    available: variant.disponivel === false ? 0 : 1,
+    position,
+  }));
+  const priceCents = variants.length
+    ? Math.min(...variants.map((variant) => variant.priceCents))
+    : Math.round(body.preco * 100);
+  return { variants, priceCents };
+}
+
+function insertVariantStatements(env, productId, variants) {
+  return variants.map((variant) => env.DB.prepare(
+    'INSERT INTO product_variants (id, product_id, name, price_cents, available, position) VALUES (?, ?, ?, ?, ?, ?)',
+  ).bind(variant.id, productId, variant.name, variant.priceCents, variant.available, variant.position));
 }
 
 function isHttpsUrl(value) {
@@ -627,7 +718,9 @@ function validBackupRows(backup) {
     products,
     admin_settings: settings,
     orders = [],
+    product_variants: variants = [],
   } = backup.tables;
+  if (!Array.isArray(variants)) return 'Os tamanhos dos produtos do backup são inválidos.';
   if (!Array.isArray(units) || !Array.isArray(categories) || !Array.isArray(products) || !Array.isArray(settings)) {
     return 'O backup contém tabelas inválidas.';
   }
@@ -711,6 +804,23 @@ function validBackupRows(backup) {
     productIds.add(product.id);
   }
 
+  const variantIds = new Set();
+  const variantNames = new Set();
+  for (const variant of variants) {
+    const nameKey = `${variant?.product_id}:${variant?.name}`;
+    if (!variant || typeof variant.id !== 'string' || !variant.id || variant.id.length > 100
+      || variantIds.has(variant.id) || !productIds.has(variant.product_id)
+      || typeof variant.name !== 'string' || !variant.name.trim() || variant.name.length > 40
+      || variantNames.has(nameKey)
+      || !Number.isSafeInteger(variant.price_cents) || variant.price_cents < 0 || variant.price_cents > 10000000
+      || ![0, 1].includes(variant.available)
+      || !Number.isSafeInteger(variant.position) || variant.position < 0) {
+      return 'Um ou mais tamanhos de produtos do backup são inválidos.';
+    }
+    variantIds.add(variant.id);
+    variantNames.add(nameKey);
+  }
+
   const orderIds = new Set();
   for (const order of orders) {
     let items;
@@ -739,7 +849,7 @@ function validBackupRows(backup) {
       return 'Um ou mais pedidos do backup são inválidos.';
     }
     if (items.some((item) => !item || typeof item.productId !== 'string'
-      || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 120
+      || typeof item.name !== 'string' || !item.name.trim() || item.name.length > MAX_ORDER_ITEM_NAME
       || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > 99
       || !Number.isSafeInteger(item.unitPriceCents) || item.unitPriceCents < 0
       || !Number.isSafeInteger(item.lineTotalCents)
@@ -789,6 +899,7 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
     products,
     admin_settings: settings,
     orders = [],
+    product_variants: variants = [],
   } = backup.tables;
   const imageKeyMap = new Map(stagedImages);
   const restoredProducts = products.map((product) => ({
@@ -797,6 +908,7 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
   }));
   const statements = [
     env.DB.prepare('DELETE FROM orders'),
+    env.DB.prepare('DELETE FROM product_variants'),
     env.DB.prepare('DELETE FROM products'),
     env.DB.prepare('DELETE FROM categories'),
     env.DB.prepare('DELETE FROM units'),
@@ -812,6 +924,9 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
       'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.category_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.description\'), json_extract(value, \'$.tags\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.image_key\'), json_extract(value, \'$.ifood_url\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\'), json_extract(value, \'$.art\') FROM json_each(?)',
     ).bind(JSON.stringify(restoredProducts)),
     env.DB.prepare(
+      'INSERT INTO product_variants (id, product_id, name, price_cents, available, position) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.product_id\'), json_extract(value, \'$.name\'), json_extract(value, \'$.price_cents\'), json_extract(value, \'$.available\'), json_extract(value, \'$.position\') FROM json_each(?)',
+    ).bind(JSON.stringify(variants)),
+    env.DB.prepare(
       'INSERT INTO admin_settings (key, value) SELECT json_extract(value, \'$.key\'), json_extract(value, \'$.value\') FROM json_each(?)',
     ).bind(JSON.stringify(settings)),
     env.DB.prepare(
@@ -823,6 +938,7 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
     units: units.length,
     categories: categories.length,
     products: products.length,
+    variants: variants.length,
     orders: orders.length,
     images: stagedImages.size,
   };
@@ -1178,12 +1294,13 @@ async function handleAdmin(request, env, url, origin) {
   }
 
   if (url.pathname === '/api/admin/backup/export' && request.method === 'GET') {
-    const [units, categories, products, settings, orders] = await Promise.all([
+    const [units, categories, products, settings, orders, variants] = await Promise.all([
       env.DB.prepare('SELECT * FROM units ORDER BY position, name').all(),
       env.DB.prepare('SELECT * FROM categories ORDER BY position, name').all(),
       env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
       env.DB.prepare('SELECT * FROM admin_settings ORDER BY key').all(),
       env.DB.prepare('SELECT * FROM orders ORDER BY created_at').all(),
+      env.DB.prepare('SELECT * FROM product_variants ORDER BY product_id, position').all(),
     ]);
     const backup = {
       format: 'la-bolaria-d1-backup',
@@ -1195,6 +1312,7 @@ async function handleAdmin(request, env, url, origin) {
         products: products.results || [],
         admin_settings: settings.results || [],
         orders: orders.results || [],
+        product_variants: variants.results || [],
       },
     };
     const backupJson = JSON.stringify(backup);
@@ -1364,21 +1482,25 @@ async function handleAdmin(request, env, url, origin) {
     const error = validateProduct(body);
     if (error) return responseJson({ error }, 400, origin);
     const id = crypto.randomUUID();
-    await env.DB.prepare(
-      'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM products WHERE category_id = ?), ?)',
-    ).bind(
-      id,
-      body.categoria,
-      body.nome.trim(),
-      body.descricao.trim(),
-      JSON.stringify(parseTags(body.tags)),
-      Math.round(body.preco * 100),
-      body.imageKey || null,
-      '',
-      body.disponivel === false ? 0 : 1,
-      body.categoria,
-      '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
-    ).run();
+    const { variants, priceCents } = productVariantRows(body);
+    await env.DB.batch([
+      env.DB.prepare(
+        'INSERT INTO products (id, category_id, name, description, tags, price_cents, image_key, ifood_url, available, position, art) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM products WHERE category_id = ?), ?)',
+      ).bind(
+        id,
+        body.categoria,
+        body.nome.trim(),
+        body.descricao.trim(),
+        JSON.stringify(parseTags(body.tags)),
+        priceCents,
+        body.imageKey || null,
+        '',
+        body.disponivel === false ? 0 : 1,
+        body.categoria,
+        '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
+      ),
+      ...insertVariantStatements(env, id, variants),
+    ]);
     return responseJson({ id }, 201, origin);
   }
 
@@ -1402,20 +1524,31 @@ async function handleAdmin(request, env, url, origin) {
     if (error) return responseJson({ error }, 400, origin);
     const current = await env.DB.prepare('SELECT image_key FROM products WHERE id = ?').bind(productMatch[1]).first();
     if (!current) return responseJson({ error: 'Produto não encontrado.' }, 404, origin);
-    await env.DB.prepare(
-      'UPDATE products SET category_id = ?, name = ?, description = ?, tags = ?, price_cents = ?, image_key = ?, ifood_url = ?, available = ?, art = ? WHERE id = ?',
-    ).bind(
-      body.categoria,
-      body.nome.trim(),
-      body.descricao.trim(),
-      JSON.stringify(parseTags(body.tags)),
-      Math.round(body.preco * 100),
-      body.imageKey || null,
-      '',
-      body.disponivel === false ? 0 : 1,
-      '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
-      productMatch[1],
-    ).run();
+    const existing = await env.DB.prepare('SELECT id FROM product_variants WHERE product_id = ?')
+      .bind(productMatch[1]).all();
+    const { variants, priceCents } = productVariantRows(
+      body,
+      new Set((existing.results || []).map((variant) => variant.id)),
+    );
+    // Manter os ids dos tamanhos preserva sacolas já abertas no cardápio.
+    await env.DB.batch([
+      env.DB.prepare(
+        'UPDATE products SET category_id = ?, name = ?, description = ?, tags = ?, price_cents = ?, image_key = ?, ifood_url = ?, available = ?, art = ? WHERE id = ?',
+      ).bind(
+        body.categoria,
+        body.nome.trim(),
+        body.descricao.trim(),
+        JSON.stringify(parseTags(body.tags)),
+        priceCents,
+        body.imageKey || null,
+        '',
+        body.disponivel === false ? 0 : 1,
+        '{}', // coluna legada `art`: ilustrações removidas; mantida para backups
+        productMatch[1],
+      ),
+      env.DB.prepare('DELETE FROM product_variants WHERE product_id = ?').bind(productMatch[1]),
+      ...insertVariantStatements(env, productMatch[1], variants),
+    ]);
     if (current.image_key && current.image_key !== body.imageKey) await env.IMAGES.delete(current.image_key);
     return responseJson({ ok: true }, 200, origin);
   }

@@ -10,6 +10,7 @@ class MockDatabase {
     this.units = [];
     this.categories = [];
     this.products = [];
+    this.variants = [];
     this.orders = [];
     this.orderRateLimits = [];
     this.settings = [];
@@ -34,6 +35,15 @@ class MockDatabase {
       async all() {
         if (query.includes('FROM units')) return { results: database.units };
         if (query.includes('FROM categories')) return { results: database.categories };
+        if (query.includes('FROM product_variants')) {
+          return {
+            results: database.variants.filter((variant) =>
+              !query.includes('product_id IN') || values.includes(variant.product_id)),
+          };
+        }
+        if (query.includes('FROM products WHERE id IN')) {
+          return { results: database.products.filter((product) => values.includes(product.id)) };
+        }
         if (query.includes('FROM products')) return { results: database.products };
         if (query.includes('FROM orders') && query.includes('JOIN units')) {
           const history = query.includes("orders.status IN ('approved'");
@@ -958,19 +968,38 @@ test('admin can export and replace validated database backups', async () => {
 
   const imported = await importBackup(backup);
   assert.equal(imported.status, 200);
-  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 1, images: 0 });
-  assert.deepEqual(env.DB.batchQueries.slice(0, 6), [
+  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 1, variants: 0, images: 0 });
+  assert.deepEqual(env.DB.batchQueries.slice(0, 7), [
     'DELETE FROM orders',
+    'DELETE FROM product_variants',
     'DELETE FROM products',
     'DELETE FROM categories',
     'DELETE FROM units',
     'DELETE FROM admin_settings',
     'DELETE FROM login_attempts',
   ]);
-  assert.equal(env.DB.batchLength, 11);
-  assert.equal(JSON.parse(env.DB.batchStatements[6].boundValues[0])[0].slug, 'nova-loja');
-  assert.equal(JSON.parse(env.DB.batchStatements[8].boundValues[0])[0].name, 'Bolo de Cenoura');
-  assert.equal(JSON.parse(env.DB.batchStatements[10].boundValues[0])[0].customer_phone, '');
+  assert.equal(env.DB.batchLength, 13);
+  assert.equal(JSON.parse(env.DB.batchStatements[7].boundValues[0])[0].slug, 'nova-loja');
+  assert.equal(JSON.parse(env.DB.batchStatements[9].boundValues[0])[0].name, 'Bolo de Cenoura');
+  assert.deepEqual(JSON.parse(env.DB.batchStatements[10].boundValues[0]), []);
+  assert.equal(JSON.parse(env.DB.batchStatements[12].boundValues[0])[0].customer_phone, '');
+
+  const productId = backup.tables.products[0].id;
+  const variant = { id: 'v-1', product_id: productId, name: 'Baby', price_cents: 2200, available: 1, position: 0 };
+  const orphanVariant = await importBackup({
+    ...backup,
+    tables: { ...backup.tables, product_variants: [{ ...variant, product_id: 'missing' }] },
+  });
+  assert.equal(orphanVariant.status, 400);
+  const duplicatedSize = await importBackup({
+    ...backup,
+    tables: { ...backup.tables, product_variants: [variant, { ...variant, id: 'v-2' }] },
+  });
+  assert.equal(duplicatedSize.status, 400);
+  const withSizes = await importBackup({ ...backup, tables: { ...backup.tables, product_variants: [variant] } });
+  assert.equal(withSizes.status, 200);
+  assert.equal((await withSizes.json()).imported.variants, 1);
+  assert.equal(JSON.parse(env.DB.batchStatements[10].boundValues[0])[0].name, 'Baby');
 });
 
 test('ZIP backup restores every included image and rejects missing photos before replacing data', async () => {
@@ -1031,7 +1060,7 @@ test('ZIP backup restores every included image and rejects missing photos before
     [`images/${imageKey}`]: imageBytes,
   });
   assert.equal(imported.status, 200);
-  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, images: 1 });
+  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, variants: 0, images: 1 });
   const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
   const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
   assert.notEqual(restoredProduct.image_key, imageKey);
@@ -1088,7 +1117,7 @@ test('admin imports ZIP backups in chunks and keeps restored images after replac
     body: JSON.stringify({ uploadId: upload.uploadId, size: archive.byteLength, chunks: 1 }),
   }), env);
   assert.equal(completed.status, 200);
-  assert.deepEqual((await completed.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, images: 1 });
+  assert.deepEqual((await completed.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, variants: 0, images: 1 });
   const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
   const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
   assert.notEqual(restoredProduct.image_key, imageKey);
@@ -1107,7 +1136,7 @@ test('admin imports ZIP backups in chunks and keeps restored images after replac
     body: JSON.stringify({ uploadId: incompleteUpload.uploadId, size: archive.byteLength, chunks: 1 }),
   }), env);
   assert.equal(incomplete.status, 400);
-  assert.equal(env.DB.batchLength, 11);
+  assert.equal(env.DB.batchLength, 13);
   assert.deepEqual([...images.objects.keys()], [restoredProduct.image_key]);
 });
 
@@ -1206,7 +1235,121 @@ test('products require a non-negative price and accept zero', async () => {
   assert.equal(negativePrice.status, 400);
   const zeroPrice = await createProduct({ ...baseProduct, preco: 0 });
   assert.equal(zeroPrice.status, 201);
-  assert.equal(env.DB.lastBindings[5], 0);
+  assert.equal(env.DB.batchStatements[0].boundValues[5], 0);
+});
+
+test('products with sizes store each size price and use the lowest as the starting price', async () => {
+  const env = createEnv();
+  const token = await login(env);
+  const send = (product, path = '/api/admin/products', method = 'POST') => worker.fetch(new Request(`https://api.example.workers.dev${path}`, {
+    method,
+    headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(product),
+  }), env);
+  const base = { nome: 'Bolo de Cenoura', categoria: 'bolos', descricao: '' };
+  const sizes = [
+    { nome: 'Baby', preco: 22 },
+    { nome: 'Médio', preco: 26, disponivel: false },
+    { nome: 'Grande', preco: 36 },
+  ];
+
+  assert.equal((await send({ ...base, tamanhos: [{ nome: 'Baby', preco: 22 }, { nome: 'baby', preco: 23 }] })).status, 400);
+  assert.equal((await send({ ...base, tamanhos: [{ nome: 'Baby', preco: -1 }] })).status, 400);
+  assert.equal((await send({ ...base, tamanhos: [{ nome: '', preco: 1 }] })).status, 400);
+  assert.equal((await send({ ...base, tamanhos: Array.from({ length: 11 }, (_, i) => ({ nome: `T${i}`, preco: 1 })) })).status, 400);
+
+  const created = await send({ ...base, tamanhos: sizes });
+  assert.equal(created.status, 201);
+  const [productInsert, ...variantInserts] = env.DB.batchStatements;
+  assert.equal(productInsert.boundValues[5], 2200);
+  assert.equal(variantInserts.length, 3);
+  assert.deepEqual(variantInserts.map((statement) => statement.boundValues.slice(2)), [
+    ['Baby', 2200, 1, 0],
+    ['Médio', 2600, 0, 1],
+    ['Grande', 3600, 1, 2],
+  ]);
+
+  // Na edição, ids de tamanhos que já pertencem ao produto são mantidos; ids estranhos são trocados.
+  const productId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const keptId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const foreignId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  env.DB.products.push({ id: productId, image_key: null });
+  env.DB.variants.push({ id: keptId, product_id: productId, name: 'Baby', price_cents: 2200, available: 1 });
+  env.DB.prepare = ((prepare) => function (query) {
+    const statement = prepare.call(this, query);
+    if (query.startsWith('SELECT image_key FROM products WHERE id = ?')) statement.first = async () => ({ image_key: null });
+    return statement;
+  })(env.DB.prepare);
+  const updated = await send(
+    { ...base, tamanhos: [{ id: keptId, nome: 'Baby', preco: 24 }, { id: foreignId, nome: 'Grande', preco: 38 }] },
+    `/api/admin/products/${productId}`,
+    'PUT',
+  );
+  assert.equal(updated.status, 200);
+  const [update, remove, ...inserts] = env.DB.batchStatements;
+  assert.equal(update.boundValues[4], 2400);
+  assert.match(remove.query, /DELETE FROM product_variants WHERE product_id = \?/);
+  assert.equal(inserts[0].boundValues[0], keptId);
+  assert.notEqual(inserts[1].boundValues[0], foreignId);
+});
+
+test('public menu lists product sizes with their own prices', async () => {
+  const env = createEnv();
+  env.DB.products.push({ id: 'cake-1', category_id: 'bolos', name: 'Bolo', price_cents: 2200, available: 1, tags: '[]' });
+  env.DB.variants.push(
+    { id: 'v-baby', product_id: 'cake-1', name: 'Baby', price_cents: 2200, available: 1, position: 0 },
+    { id: 'v-grande', product_id: 'cake-1', name: 'Grande', price_cents: 3600, available: 0, position: 1 },
+  );
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  assert.deepEqual(menu.products[0].tamanhos, [
+    { id: 'v-baby', nome: 'Baby', preco: 22, disponivel: true },
+    { id: 'v-grande', nome: 'Grande', preco: 36, disponivel: false },
+  ]);
+});
+
+test('orders charge the chosen size and require a valid, available size', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234' });
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo de Cenoura', price_cents: 2200, available: 1 },
+    { id: 'pudim', name: 'Pudim', price_cents: 1500, available: 1 },
+  );
+  env.DB.variants.push(
+    { id: 'v-baby', product_id: 'cake-1', name: 'Baby', price_cents: 2200, available: 1 },
+    { id: 'v-grande', product_id: 'cake-1', name: 'Grande', price_cents: 3600, available: 1 },
+    { id: 'v-medio', product_id: 'cake-1', name: 'Médio', price_cents: 2600, available: 0 },
+  );
+  const order = (items) => worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unitId: 'store-1', customerName: 'Cliente', fulfillment: 'pickup', items }),
+  }), env);
+
+  const missingSize = await order([{ productId: 'cake-1', quantity: 1 }]);
+  assert.equal(missingSize.status, 409);
+  assert.match((await missingSize.json()).error, /Escolha um tamanho/);
+  assert.equal((await order([{ productId: 'cake-1', variantId: 'v-outro', quantity: 1 }])).status, 409);
+  const unavailable = await order([{ productId: 'cake-1', variantId: 'v-medio', quantity: 1 }]);
+  assert.match((await unavailable.json()).error, /Médio.*indisponível/);
+  assert.equal((await order([{ productId: 'pudim', variantId: 'v-baby', quantity: 1 }])).status, 409);
+  assert.equal((await order([
+    { productId: 'cake-1', variantId: 'v-baby', quantity: 1 },
+    { productId: 'cake-1', variantId: 'v-baby', quantity: 2 },
+  ])).status, 400);
+
+  const created = await order([
+    { productId: 'cake-1', variantId: 'v-baby', quantity: 2 },
+    { productId: 'cake-1', variantId: 'v-grande', quantity: 1 },
+    { productId: 'pudim', quantity: 1 },
+  ]);
+  assert.equal(created.status, 201);
+  const body = await created.json();
+  assert.equal(body.subtotalCents, 2 * 2200 + 3600 + 1500);
+  assert.deepEqual(body.items.map((item) => [item.name, item.unitPriceCents, item.variantId]), [
+    ['Bolo de Cenoura · Baby', 2200, 'v-baby'],
+    ['Bolo de Cenoura · Grande', 3600, 'v-grande'],
+    ['Pudim', 1500, undefined],
+  ]);
 });
 
 test('product availability can only be toggled by an admin with a boolean value', async () => {
