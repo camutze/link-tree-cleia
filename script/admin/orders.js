@@ -361,8 +361,28 @@ function csvMoney(cents) {
   return cents == null ? '' : (cents / 100).toFixed(2).replace('.', ',');
 }
 
-/** CSV no padrão do Excel brasileiro: separador `;`, vírgula decimal, BOM UTF-8 e CRLF. */
-function ordersToCsv(orders) {
+/**
+ * CSV no padrão do Excel brasileiro: separador `;`, vírgula decimal, BOM UTF-8 e CRLF.
+ * Começa com um cabeçalho do fechamento (caixa, data, lojas e totais), uma linha em branco
+ * e depois a tabela de pedidos.
+ */
+function ordersToCsv(orders, { cashier = '', closedAt = Date.now() } = {}) {
+  const closed = brasiliaParts(closedAt);
+  const approved = orders.filter((order) => order.status === 'approved');
+  const orderTotal = (order) => order.subtotalCents + (order.fulfillment === 'delivery' ? order.deliveryFeeCents || 0 : 0);
+  const countStatus = (status) => orders.filter((order) => order.status === status).length;
+  const summary = [
+    ['La Bolaria — Fechamento de caixa'],
+    ['Caixa', cashier],
+    ['Fechado em', `${closed.day}/${closed.month}/${closed.year} ${closed.hour}:${closed.minute}`],
+    ['Lojas', [...new Set(orders.map((order) => order.unitName))].join(', ')],
+    ['Pedidos', String(orders.length)],
+    ['Aprovados', String(approved.length)],
+    ['Rejeitados', String(countStatus('rejected'))],
+    ['Cancelados', String(countStatus('cancelled'))],
+    ['Total aprovado (R$)', csvMoney(approved.reduce((sum, order) => sum + orderTotal(order), 0))],
+    [],
+  ];
   const header = ['Pedido', 'Data', 'Hora', 'Loja', 'Cliente', 'WhatsApp', 'Situação', 'Modalidade', 'Endereço',
     'Itens', 'Subtotal (R$)', 'Frete (R$)', 'Total (R$)', 'Observações'];
   const rows = orders.map((order) => {
@@ -385,7 +405,7 @@ function ordersToCsv(orders) {
       order.notes || '',
     ];
   });
-  return `\uFEFF${[header, ...rows].map((row) => row.map(csvField).join(';')).join('\r\n')}\r\n`;
+  return `\uFEFF${[...summary, header, ...rows].map((row) => row.map(csvField).join(';')).join('\r\n')}\r\n`;
 }
 
 function downloadTextFile(filename, text, type) {
@@ -401,7 +421,16 @@ function downloadTextFile(filename, text, type) {
 
 /** Baixa o CSV dos pedidos decididos e os tira do histórico (continuam no banco e no backup). */
 async function closeRegister(button) {
-  if (!window.confirm('Fechar o caixa?\n\nVai baixar um CSV com os pedidos do histórico (aprovados, rejeitados e cancelados) e limpar o histórico do painel. Pedidos pendentes continuam na lista. Os dados não são apagados: continuam no backup.')) return;
+  const lastCashier = globalThis.localStorage?.getItem('labolaria-cashier-name') || '';
+  const typed = window.prompt('Nome de quem está fechando o caixa:', lastCashier);
+  if (typed === null) return;
+  const cashier = typed.trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (!cashier) {
+    showFeedback('Informe o nome de quem está fechando o caixa.', true);
+    return;
+  }
+  globalThis.localStorage?.setItem('labolaria-cashier-name', cashier);
+  if (!window.confirm(`Fechar o caixa em nome de ${cashier}?\n\nVai baixar um CSV com os pedidos do histórico (aprovados, rejeitados e cancelados) e limpar o histórico do painel. Pedidos pendentes continuam na lista. Os dados não são apagados: continuam no backup.`)) return;
   button.disabled = true;
   try {
     const result = await adminRequest('/api/admin/orders/close', { method: 'POST', body: JSON.stringify({}) });
@@ -412,14 +441,16 @@ async function closeRegister(button) {
       return;
     }
     const when = brasiliaParts(result.closedAt);
+    const cashierSlug = cashier.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     downloadTextFile(
-      `fechamento-${when.year}-${when.month}-${when.day}-${when.hour}${when.minute}.csv`,
-      ordersToCsv(result.orders),
+      `fechamento-${when.year}-${when.month}-${when.day}-${when.hour}${when.minute}${cashierSlug ? `-${cashierSlug}` : ''}.csv`,
+      ordersToCsv(result.orders, { cashier, closedAt: result.closedAt }),
       'text/csv;charset=utf-8',
     );
     const approved = result.orders.filter((order) => order.status === 'approved');
     const approvedTotal = approved.reduce((sum, order) => sum + order.subtotalCents + (order.deliveryFeeCents || 0), 0);
-    showFeedback(`Caixa fechado: ${result.orders.length} pedido(s) no CSV, ${approved.length} aprovado(s) somando ${formatAdminCurrency(approvedTotal)}.${pendingNote}`);
+    showFeedback(`Caixa fechado por ${cashier}: ${result.orders.length} pedido(s) no CSV, ${approved.length} aprovado(s) somando ${formatAdminCurrency(approvedTotal)}.${pendingNote}`);
     await refreshOrders();
   } finally {
     button.disabled = false;

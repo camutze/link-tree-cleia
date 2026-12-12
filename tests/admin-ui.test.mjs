@@ -1102,8 +1102,15 @@ test('store deletion requires typing the exact store name and reloads stores on 
 test('closing the register downloads a Brazilian Excel CSV and refreshes the list', async () => {
   const downloads = [];
   const feedback = [];
+  const stored = {};
+  const prompts = [];
+  let promptAnswer = '  Maria  da Silva ';
   const context = loadAdminScripts({
-    window: { confirm: () => true },
+    window: {
+      confirm: (message) => { context.confirmation = message; return true; },
+      prompt: (message, value) => { prompts.push([message, value]); return promptAnswer; },
+    },
+    localStorage: { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; }, removeItem() {} },
     URL: { createObjectURL: (blob) => { downloads.push(blob); return 'blob:x'; }, revokeObjectURL() {} },
     Blob: class { constructor(parts, options) { this.text = parts.join(''); this.type = options.type; } },
     setTimeout: () => {},
@@ -1132,17 +1139,46 @@ test('closing the register downloads a Brazilian Excel CSV and refreshes the lis
 
   await context.closeRegister(button);
   assert.deepEqual(requests, ['/api/admin/orders/close']);
+  assert.match(prompts[0][0], /Nome de quem está fechando o caixa/);
+  assert.equal(prompts[0][1], '');
+  assert.match(context.confirmation, /em nome de Maria da Silva\?/);
+  assert.equal(stored['labolaria-cashier-name'], 'Maria da Silva');
   const [blob, filename] = downloads;
-  assert.equal(filename, 'fechamento-2026-12-12-1905.csv');
+  assert.equal(filename, 'fechamento-2026-12-12-1905-maria-da-silva.csv');
   assert.equal(blob.type, 'text/csv;charset=utf-8');
   const lines = blob.text.replace(/^﻿/, '').trim().split('\r\n');
   assert.ok(blob.text.startsWith('﻿'), 'BOM para o Excel reconhecer UTF-8');
+  // Cabeçalho do fechamento antes da tabela.
+  assert.deepEqual(lines.slice(0, 10), [
+    '"La Bolaria — Fechamento de caixa"',
+    '"Caixa";"Maria da Silva"',
+    '"Fechado em";"12/12/2026 19:05"',
+    '"Lojas";"Hauer"',
+    '"Pedidos";"2"',
+    '"Aprovados";"1"',
+    '"Rejeitados";"1"',
+    '"Cancelados";"0"',
+    '"Total aprovado (R$)";"98,75"',
+    '',
+  ]);
+  lines.splice(0, 10);
   assert.match(lines[0], /^"Pedido";"Data";"Hora";"Loja";"Cliente"/);
   assert.equal(lines[1], '"1212153045";"12/12/2026";"15:30";"Hauer";"\'=HYPERLINK(""x"")";"5541999991234";"Aprovado";"Entrega";"Rua ""A"", 1";"2x Bolo · Médio";"90,00";"8,75";"98,75";"sem açúcar"');
   assert.match(lines[2], /"Retirada";"";"1x Broa";"12,00";"";"12,00";""$/);
-  assert.match(feedback.at(-1), /2 pedido\(s\) no CSV, 1 aprovado\(s\) somando R\$\s*98,75\. 1 pedido\(s\) pendente/);
+  assert.match(feedback.at(-1), /Caixa fechado por Maria da Silva: 2 pedido\(s\) no CSV, 1 aprovado\(s\) somando R\$\s*98,75\. 1 pedido\(s\) pendente/);
   assert.equal(context.refreshed, true);
   assert.equal(button.disabled, false);
+
+  // Cancelar o nome ou deixar em branco não fecha o caixa; o último nome vem sugerido.
+  requests.length = 0;
+  promptAnswer = null;
+  await context.closeRegister(button);
+  assert.equal(prompts.at(-1)[1], 'Maria da Silva');
+  promptAnswer = '   ';
+  await context.closeRegister(button);
+  assert.equal(requests.length, 0);
+  assert.match(feedback.at(-1), /Informe o nome/);
+  promptAnswer = 'Maria da Silva';
 
   // Histórico vazio: não baixa nada.
   downloads.length = 0;
