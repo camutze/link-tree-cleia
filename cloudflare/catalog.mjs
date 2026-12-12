@@ -1,5 +1,6 @@
 // Cardápio público, categorias, produtos, tamanhos e fotos no R2.
 import { addCorsHeaders, readJson, responseJson, UUID_PATTERN } from './http.mjs';
+import { normalizeScheduleConfig, publicScheduleConfig } from './schedule.mjs';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -120,7 +121,7 @@ export async function getMenu(env, apiOrigin) {
   const [categoryResult, productResult, unitResult, variantResult] = await Promise.all([
     env.DB.prepare('SELECT id, name, icon, color, description, position FROM categories ORDER BY position, name').all(),
     env.DB.prepare('SELECT * FROM products ORDER BY position, name').all(),
-    env.DB.prepare('SELECT id, name, slug, whatsapp, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, custom_links, delivery_origin_address FROM units ORDER BY position, name').all(),
+    env.DB.prepare('SELECT id, name, slug, whatsapp, location_url, instagram_url, delivery99_url, ifood_url, yooga_url, facebook_url, custom_links, delivery_origin_address, schedule_config FROM units ORDER BY position, name').all(),
     env.DB.prepare('SELECT id, product_id, name, price_cents, available, position FROM product_variants ORDER BY position, name').all(),
   ]);
   const variantsByProduct = groupVariants(variantResult.results);
@@ -154,6 +155,8 @@ export async function getMenu(env, apiOrigin) {
         facebookUrl: row.facebook_url,
         customLinks,
         deliveryEnabled: Boolean(row.delivery_origin_address?.trim()),
+        // Agenda de encomendas sem os limites de vagas (PLANO-AGENDAMENTOS.md).
+        agenda: publicScheduleConfig(normalizeScheduleConfig(row.schedule_config)),
       };
     }),
   };

@@ -1843,3 +1843,28 @@ test('order number is DDMMHHMMSS in Brasília time', async () => {
   assert.equal(formatOrderNumber(Date.UTC(2026, 11, 13, 3, 0, 5)), '1312000005');
   assert.equal(formatOrderNumber(Date.UTC(2026, 0, 2, 2, 59, 59)), '0101235959');
 });
+
+/* ---------- Pedidos agendados (TAREFAS-AGENDAMENTOS.md) ---------- */
+
+const SCHEDULE_ON = JSON.stringify({
+  enabled: true,
+  leadTimeHours: 0,
+  maxDaysAhead: 30,
+  closedWeekdays: [],
+  blockedDates: [],
+  slots: [{ id: '09-12', label: 'Manhã', capacity: 2 }, { id: '15-18', capacity: 5 }],
+});
+
+test('T03: /api/menu exposes each store public agenda without slot capacity', async () => {
+  const env = createEnv();
+  env.DB.units.push(
+    { id: 'store-on', name: 'Ligada', slug: 'ligada', whatsapp: '5541999991234', custom_links: '[]', schedule_config: SCHEDULE_ON },
+    { id: 'store-off', name: 'Antiga', slug: 'antiga', whatsapp: '', custom_links: '[]' },
+  );
+  const menu = await (await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env)).json();
+  const [on, off] = menu.units;
+  assert.equal(on.agenda.enabled, true);
+  assert.deepEqual(on.agenda.slots, [{ id: '09-12', label: 'Manhã' }, { id: '15-18', label: '15h–18h' }]);
+  assert.equal(JSON.stringify(on.agenda).includes('capacity'), false);
+  assert.equal(off.agenda.enabled, false, 'loja sem schedule_config fica desligada');
+});
