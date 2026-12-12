@@ -29,7 +29,6 @@ Depende da loja; não bloqueia as outras etapas.
 
 - [ ] Dividir [script/admin.js](./script/admin.js) (~1.200 linhas) por tela: pedidos, lojas, catálogo, backup. Hoje os testes carregam o arquivo inteiro num `vm` ([tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs)); ajuste o carregador de testes junto.
 - [ ] Migration de limpeza (só aplicar com autorização): remover as tabelas legadas da 0007 (`admin_credentials`, `admin_recovery_tokens`) e as colunas `products.art`, `categories.shape`, `products.ifood_url`. O formato do backup ([cloudflare/backup.mjs](./cloudflare/backup.mjs)) vira versão 2 e continua aceitando a versão 1.
-- [ ] Atualizar o remoto do git: o GitHub avisa que `camutze/link-tree-cleia` agora é `camutze/la-bolaria` (`git remote set-url origin git@github.com:camutze/la-bolaria.git`). O push ainda funciona pelo redirecionamento.
 
 ## 3. Encomendas agendadas (G; começar pelas decisões)
 
@@ -56,6 +55,7 @@ Conferido em produção, do mais recente para o mais antigo.
   - Checkout com dois botões (Retirar na loja / Entrega); Entrega mostra o endereço e foca o campo.
   - Painel de pedidos separado por dia, com horário em destaque e ordem “mais antigos/mais recentes” (padrão: mais antigos).
   - `cloudflare/worker.mjs` dividido em módulos (`http`, `auth`, `catalog`, `units`, `orders`, `backup`); o worker ficou só com o roteamento.
+  - Remoto do git atualizado para `git@github.com:camutze/la-bolaria.git`.
   - Arquivos `.md` deixaram de ser publicados como páginas do site (o antigo `handoff.md` estava acessível).
 - [x] **12/12/2026 — Tamanhos de produto (migration 0011).** Um produto com até 10 tamanhos, cada um com preço e disponibilidade; pedido exige e cobra o tamanho; editor no painel com atalho Baby/Médio/Grande; backup inclui `product_variants`. Catálogo oficial: 11 categorias, 116 produtos, 165 tamanhos (combinações “-” da lista foram omitidas). Backups do D1 antes das cargas: `~/backups-la-bolaria/d1-antes-cardapio-2026-12-12.sql` e `d1-antes-tamanhos-2026-12-12.sql` (máquina do desenvolvedor).
 - [x] **12/12/2026 — Reconciliação e limpeza.** PDF de pedidos recuperado do bundle da Cloudflare (estava publicado sem commit); cardápio sem catálogo fixo nem ilustrações SVG; `/api/admin/seed` removida; corrigidos sacola apagada em falha de rede, `?categoria=` ignorado e botão “Falar no WhatsApp” sem estilo; `deploy:worker` exige árvore limpa.
