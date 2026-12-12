@@ -515,10 +515,26 @@ test('product availability toggle updates optimistically and reverts when the re
       return selector === '[data-product-availability]' ? status : null;
     },
   };
+  const thumbClasses = new Set(['translate-x-5']);
+  const thumb = {
+    classList: {
+      toggle(name, force) {
+        if (force) thumbClasses.add(name);
+        else thumbClasses.delete(name);
+      },
+    },
+  };
+  const buttonClasses = new Set(['bg-bolaria-olive']);
   const button = {
     disabled: false,
-    textContent: '',
     attributes: {},
+    classList: {
+      toggle(name, force) {
+        if (force) buttonClasses.add(name);
+        else buttonClasses.delete(name);
+      },
+    },
+    querySelector(selector) { return selector === '[data-switch-thumb]' ? thumb : null; },
     setAttribute(name, value) { this.attributes[name] = value; },
     closest(selector) { return selector === '[data-product-row]' ? row : null; },
   };
@@ -526,6 +542,9 @@ test('product availability toggle updates optimistically and reverts when the re
   context.adminRequest = async (_path, options) => {
     assert.deepEqual(JSON.parse(options.body), { available: false });
     assert.equal(product.disponivel, false);
+    assert.equal(button.attributes['aria-checked'], 'false');
+    assert.ok(buttonClasses.has('bg-gray-300'));
+    assert.ok(thumbClasses.has('translate-x-0'));
     throw new Error('servidor indisponível');
   };
 
@@ -533,8 +552,11 @@ test('product availability toggle updates optimistically and reverts when the re
 
   assert.equal(product.disponivel, true);
   assert.equal(status.textContent, ' · Disponível');
-  assert.equal(button.textContent, 'Tornar indisponível');
-  assert.equal(button.attributes['aria-pressed'], 'true');
+  assert.equal(button.attributes['aria-checked'], 'true');
+  assert.equal(button.attributes['aria-label'], 'Bolo: disponível');
+  assert.ok(buttonClasses.has('bg-bolaria-olive'));
+  assert.ok(!buttonClasses.has('bg-gray-300'));
+  assert.ok(thumbClasses.has('translate-x-5'));
   assert.equal(button.disabled, false);
 });
 
@@ -572,7 +594,12 @@ test('product list renders the availability action beside Edit', () => {
 
   assert.match(list.innerHTML, /data-edit-product="product-1"/);
   assert.match(list.innerHTML, /data-toggle-availability="product-1"/);
-  assert.match(list.innerHTML, /Tornar indisponível/);
+  assert.match(list.innerHTML, /role="switch"/);
+  assert.match(list.innerHTML, /aria-checked="true"/);
+  assert.match(list.innerHTML, /aria-label="Bolo: disponível"/);
+  assert.match(list.innerHTML, /bg-bolaria-olive/);
+  assert.match(list.innerHTML, /motion-reduce:transition-none/);
+  assert.doesNotMatch(list.innerHTML, /Tornar/);
 });
 
 test('Linktree keeps its first actions visible on a compact mobile screen', () => {
@@ -916,4 +943,84 @@ test('selected size keeps its contrast on hover and the home logo links to the o
   // O hover não pode trocar o fundo do tamanho escolhido (a letra branca sumia).
   assert.match(css, /\.size-option\[aria-checked='true'\],\s*\.size-option\[aria-checked='true'\]:hover:not\(:disabled\)\s*\{[^}]*background: var\(--accent\);[^}]*color: white;/);
   assert.match(stores, /<a href="https:\/\/labolaria\.com\.br\/" target="_blank" rel="noopener" aria-label="Site oficial da La Bolaria[^"]*"[^>]*>\s*<img src="\.\.\/src\/logo\.png" alt="Logo La Bolaria"/);
+});
+
+test('logout clears the admin session and redirects to root', () => {
+  const removed = [];
+  const assigned = [];
+  let disabledAutoSelect = false;
+  const context = loadScript('../script/admin.js', {
+    sessionStorage: {
+      getItem: () => 'active-token',
+      setItem() {},
+      removeItem(key) { removed.push(key); },
+    },
+    window: {
+      google: { accounts: { id: { disableAutoSelect() { disabledAutoSelect = true; } } } },
+      location: { assign(url) { assigned.push(url); } },
+    },
+  });
+  context.setAuthenticated = () => {};
+  context.showFeedback = () => {};
+
+  context.logoutAdmin();
+
+  assert.deepEqual(removed, ['labolaria-admin-token']);
+  assert.equal(vm.runInContext('adminState.token', context), '');
+  assert.equal(disabledAutoSelect, true);
+  assert.deepEqual(assigned, ['/']);
+});
+
+test('store deletion requires typing the exact store name and reloads stores on success', async () => {
+  const unitList = { innerHTML: '' };
+  const feedback = [];
+  const calls = [];
+  let promptReply = 'Outro nome';
+  let refreshed = 0;
+  const context = loadScript('../script/admin.js', {
+    document: {
+      addEventListener() {},
+      createElement() {
+        return {
+          set textContent(value) { this.value = value; },
+          get innerHTML() {
+            return String(this.value || '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+          },
+        };
+      },
+      querySelector(selector) { return selector === '#unit-list' ? unitList : null; },
+    },
+    window: {
+      location: { origin: 'https://cleia.example' },
+      prompt() { return promptReply; },
+    },
+  });
+  context.showFeedback = (message, isError = false) => feedback.push({ message, isError });
+  context.adminRequest = async (path, options) => {
+    calls.push([path, options]);
+    return { ok: true };
+  };
+  context.refreshMenu = async () => { refreshed += 1; };
+  vm.runInContext(`adminState.units = [{ id: 'store-1', nome: 'Hauer', slug: 'hauer' }]`, context);
+
+  context.renderUnitList();
+  assert.match(unitList.innerHTML, /data-delete-unit="store-1"/);
+  assert.match(unitList.innerHTML, /Apagar loja/);
+
+  await context.deleteUnit('store-1');
+  assert.equal(calls.length, 0);
+  assert.equal(feedback.at(-1).isError, true);
+
+  promptReply = 'Hauer';
+  await context.deleteUnit('store-1');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], '/api/admin/units/store-1');
+  assert.equal(calls[0][1].method, 'DELETE');
+  assert.equal(refreshed, 1);
+  assert.equal(feedback.at(-1).isError, false);
+
+  context.adminRequest = async () => {
+    throw new Error('Esta loja tem pedidos e não pode ser apagada.');
+  };
+  await assert.rejects(context.deleteUnit('store-1'), /Esta loja tem pedidos e não pode ser apagada\./);
 });

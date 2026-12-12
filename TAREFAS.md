@@ -28,13 +28,8 @@ Pedidos diretos da Cleia, com a causa já investigada. Itens de **cardápio/chec
 - [x] Endereço numa caixa só (“Rua, número, complemento e bairro”); campo “Número e complemento” removido.
 - [x] Tamanho selecionado mantém fundo e letra no hover ([css/style.css](./css/style.css)).
 - [x] Logo grande da página inicial abre `https://labolaria.com.br/` em nova aba (só aparece em telas médias ou maiores, como antes).
+- [x] Painel: disponibilidade com interruptor deslizante (`role="switch"`); “Sair” volta para `/`; botão “Apagar loja” com confirmação pelo nome. `DELETE /api/admin/units/:id` recusa (409) loja com pedidos, porque `orders.unit_id` é `ON DELETE RESTRICT`.
 - [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica. Depois de publicar, conferir que `/pages/admin`, `/pages/cardapio`, `/linktree` e `/<slug>` abrem e que `/api/menu` responde com `Cache-Control: public, max-age=0, s-maxage=60`.
-
-### Painel administrativo (em andamento por outro agente no branch `painel`)
-
-- [ ] **Disponibilidade com botão deslizante.** Trocar o botão de texto “Tornar indisponível/Tornar disponível” da lista de produtos por um interruptor (switch) acessível: `role="switch"` + `aria-checked`, rótulo com o nome do produto, sem texto “Tornar…”. Código: `productRowHtml`/`toggleProductAvailability` em [script/admin.js](./script/admin.js) (procure `data-toggle-availability`). Manter a atualização otimista e o teste existente.
-- [ ] **Apagar loja.** Hoje não existe rota para excluir loja (`cloudflare/units.mjs` só tem criar/editar). Criar `DELETE /api/admin/units/:id` e botão “Apagar loja” no painel com confirmação digitando o nome. Decidir com a Cleia o que fazer com pedidos da loja (a tabela `orders` referencia `unit_id`): bloquear se houver pedidos, ou manter pedidos e só ocultar a loja. Não apagar lojas de produção em testes.
-- [ ] **“Sair” leva para a página da Cleia.** Hoje o botão `#logout` só esconde o painel. Depois de sair, redirecionar para `/` ([pages/stores.html](./pages/stores.html), “Seja bem-vinda, Cléia Kochem”).
 
 ### A confirmar com a Cleia antes de codar
 

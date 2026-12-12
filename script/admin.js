@@ -125,7 +125,7 @@ function renderProductList() {
       </div>
       <div class="flex w-full items-center justify-end gap-1 sm:w-auto">
         <button type="button" data-edit-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">Editar</button>
-        <button type="button" data-toggle-availability="${escapeAdminHtml(product.id)}" aria-pressed="${Boolean(product.disponivel)}" aria-label="${escapeAdminHtml(product.nome)}: ${product.disponivel ? 'disponível; marcar indisponível' : 'indisponível; marcar disponível'}" class="shrink-0 rounded-full px-3 py-2 text-xs font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">${product.disponivel ? 'Tornar indisponível' : 'Tornar disponível'}</button>
+        <button type="button" role="switch" data-toggle-availability="${escapeAdminHtml(product.id)}" aria-checked="${Boolean(product.disponivel)}" aria-label="${escapeAdminHtml(product.nome)}: ${product.disponivel ? 'disponível' : 'indisponível'}" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors motion-reduce:transition-none ${product.disponivel ? 'bg-bolaria-olive' : 'bg-gray-300'} disabled:opacity-60"><span aria-hidden="true" data-switch-thumb class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none ${product.disponivel ? 'translate-x-5' : 'translate-x-0'}"></span></button>
         <button type="button" data-delete-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Excluir</button>
       </div>
     </article>
@@ -290,6 +290,9 @@ function renderUnitList() {
           </div>
         </section>
         <button type="submit" class="w-full rounded-full bg-bolaria-gold px-4 py-3 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Salvar alterações</button>
+        <div class="flex justify-end pt-1">
+          <button type="button" data-delete-unit="${escapeAdminHtml(unit.id)}" class="rounded-full px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Apagar loja</button>
+        </div>
       </div>
     </form>
   `).join('');
@@ -665,12 +668,16 @@ function editProduct(product) {
 
 function updateProductAvailabilityControls(product, button) {
   const available = product.disponivel === true;
-  button.textContent = available ? 'Tornar indisponível' : 'Tornar disponível';
-  button.setAttribute('aria-pressed', String(available));
+  button.setAttribute('aria-checked', String(available));
   button.setAttribute(
     'aria-label',
-    `${product.nome}: ${available ? 'disponível; marcar indisponível' : 'indisponível; marcar disponível'}`,
+    `${product.nome}: ${available ? 'disponível' : 'indisponível'}`,
   );
+  button.classList?.toggle('bg-bolaria-olive', available);
+  button.classList?.toggle('bg-gray-300', !available);
+  const thumb = button.querySelector?.('[data-switch-thumb]');
+  thumb?.classList?.toggle('translate-x-5', available);
+  thumb?.classList?.toggle('translate-x-0', !available);
   const status = button.closest('[data-product-row]')?.querySelector('[data-product-availability]');
   if (status) status.textContent = ` · ${available ? 'Disponível' : 'Indisponível'}`;
   if (adminState.editingProductId === product.id) {
@@ -999,6 +1006,29 @@ async function initializeGoogleSignIn() {
   });
 }
 
+async function deleteUnit(unitId) {
+  const unit = adminState.units.find((item) => item.id === unitId);
+  if (!unit) return;
+  const typedName = window.prompt(`Para confirmar a exclusão permanente, digite o nome exato da loja: "${unit.nome}"`);
+  if (typedName === null) return;
+  if (typedName !== unit.nome) {
+    showFeedback('O nome digitado não confere. A loja não foi apagada.', true);
+    return;
+  }
+  await adminRequest(`/api/admin/units/${encodeURIComponent(unit.id)}`, { method: 'DELETE' });
+  await refreshMenu();
+  showFeedback('Loja apagada.');
+}
+
+function logoutAdmin() {
+  sessionStorage.removeItem('labolaria-admin-token');
+  adminState.token = '';
+  window.google?.accounts?.id?.disableAutoSelect();
+  setAuthenticated(false);
+  showFeedback('Você saiu do painel.');
+  window.location.assign('/');
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   if (!adminApiUrl) {
     showFeedback('O painel precisa do endereço do Worker em script/config.js antes do primeiro acesso.', true);
@@ -1037,6 +1067,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   admin$('#unit-list').addEventListener('click', (event) => {
+    const deleteUnitButton = event.target.closest('[data-delete-unit]');
+    if (deleteUnitButton) {
+      deleteUnit(deleteUnitButton.dataset.deleteUnit).catch((error) => showFeedback(error.message, true));
+      return;
+    }
+
     const button = event.target.closest('[data-edit-link]');
     if (button) {
       const form = button.closest('[data-unit-form]');
@@ -1140,13 +1176,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
   });
-  admin$('#logout').addEventListener('click', () => {
-    sessionStorage.removeItem('labolaria-admin-token');
-    adminState.token = '';
-    window.google?.accounts?.id?.disableAutoSelect();
-    setAuthenticated(false);
-    showFeedback('Você saiu do painel.');
-  });
+  admin$('#logout').addEventListener('click', logoutAdmin);
   admin$('#new-product').addEventListener('click', resetProductForm);
   admin$('#add-size').addEventListener('click', () => {
     try { addSizeRows([{}]); } catch (error) { showFeedback(error.message, true); }
