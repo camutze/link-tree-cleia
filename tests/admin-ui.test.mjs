@@ -1449,3 +1449,185 @@ test('deleting a store with orders asks a second confirmation and deletes the or
   assert.deepEqual(calls, ['/api/admin/units/store-1', '/api/admin/units/store-1?pedidos=apagar', 'refreshMenu', 'refreshOrders']);
   assert.equal(feedback.at(-1).message, 'Loja apagada, junto com 6 pedido(s).');
 });
+
+/* ---------- Agendamentos no cardápio (T15–T18) ---------- */
+function fakeClassList() {
+  const names = new Set(['hidden']);
+  return {
+    names,
+    toggle(name, force) { if (force ?? !names.has(name)) names.add(name); else names.delete(name); },
+    contains: (name) => names.has(name),
+    add: (name) => names.add(name),
+    remove: (name) => names.delete(name),
+  };
+}
+
+function loadScheduleScript({ agenda = { enabled: true }, products = [], fetch } = {}) {
+  const radios = { asap: { value: 'asap', checked: true, disabled: false }, scheduled: { value: 'scheduled', checked: false, disabled: false } };
+  const elements = {
+    'bag-when': {
+      classList: fakeClassList(),
+      querySelector: (selector) => radios[selector.match(/value="(\w+)"/)[1]],
+      addEventListener(_event, listener) { this.listener = listener; },
+      choose(value) { this.listener({ target: radios[value] }); },
+    },
+    'bag-made-to-order': { classList: fakeClassList(), textContent: '' },
+    'bag-schedule': { classList: fakeClassList(), innerHTML: '' },
+    'customer-phone': { required: false, value: '', reportValidity() {} },
+    'customer-phone-hint': { textContent: '(opcional)' },
+  };
+  const requests = [];
+  const context = loadScript('../script/cardapio.js', {
+    URLSearchParams,
+    URL,
+    console: { error() {} },
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      return fetch(url, options);
+    },
+    window: { location: { search: '?unidade=store-1', origin: 'https://cleia.example' }, LABOLARIA_API_URL: 'https://cleia.example' },
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => elements[selector.slice(1)] ?? null,
+      createElement: () => ({ set textContent(value) { this.innerHTML = String(value).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`); } }),
+    },
+  });
+  context.__agenda = agenda;
+  context.__products = products;
+  vm.runInContext(`
+    unidades = [{ id: 'store-1', nome: 'Loja', whatsapp: '5541999991234', agenda: __agenda }];
+    state.unidadeId = 'store-1';
+    bolos = __products;
+  `, context);
+  return { context, elements, radios, requests };
+}
+
+const AGENDA_DAYS = [
+  { date: '2026-12-19', label: 'sáb 19/12', slots: [
+    { id: '09-12', label: '9h–12h', vagas: 0, disponivel: false },
+    { id: '15-18', label: '15h–18h', vagas: 2, disponivel: true },
+  ] },
+  { date: '2026-12-21', label: 'seg 21/12', slots: [{ id: '09-12', label: '9h–12h', vagas: 5, disponivel: true }] },
+];
+const agendaFetch = (days = AGENDA_DAYS) => async () => ({ ok: true, status: 200, json: async () => ({ days }) });
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('T15: "Para quando?" appears only when the store schedules online and toggles the schedule box', async () => {
+  const off = loadScheduleScript({ agenda: { enabled: false }, fetch: agendaFetch() });
+  off.context.setupWhenOption();
+  assert.equal(off.elements['bag-when'].classList.contains('hidden'), true);
+  assert.equal(off.elements['bag-schedule'].classList.contains('hidden'), true);
+
+  const on = loadScheduleScript({ fetch: agendaFetch() });
+  on.context.setupWhenOption();
+  assert.equal(on.elements['bag-when'].classList.contains('hidden'), false);
+  assert.equal(on.radios.asap.checked, true);
+  assert.equal(on.elements['bag-schedule'].classList.contains('hidden'), true);
+  on.elements['bag-when'].choose('scheduled');
+  assert.equal(vm.runInContext('state.quando', on.context), 'scheduled');
+  assert.equal(on.elements['bag-schedule'].classList.contains('hidden'), false);
+  on.elements['bag-when'].choose('asap');
+  assert.equal(vm.runInContext('state.quando', on.context), 'asap');
+  assert.equal(on.elements['bag-schedule'].classList.contains('hidden'), true);
+});
+
+test('T16: choosing a day and an available slot fills the schedule; sold-out slots are disabled', async () => {
+  const { context, elements, requests } = loadScheduleScript({ fetch: agendaFetch() });
+  vm.runInContext("state.sacola = { 'bolo|grande': 1, 'bolo|baby': 2, torta: 1 }", context);
+  context.setupWhenOption();
+  elements['bag-when'].choose('scheduled');
+  assert.match(elements['bag-schedule'].innerHTML, /Carregando horários/);
+  await flush();
+  assert.equal(requests[0].url, 'https://cleia.example/api/units/store-1/agenda?itens=bolo%2Ctorta');
+  const html = elements['bag-schedule'].innerHTML;
+  assert.match(html, /data-schedule-day="2026-12-19"/);
+  assert.match(html, /disabled data-schedule-slot="09-12"[\s\S]*esgotado/);
+
+  context.chooseScheduleSlot('09-12');
+  assert.equal(vm.runInContext('state.agendamento', context), null);
+  context.chooseScheduleSlot('15-18');
+  assert.deepEqual({ ...vm.runInContext('state.agendamento', context) }, { data: '2026-12-19', faixa: '15-18', label: 'sáb 19/12 · 15h–18h' });
+  context.chooseScheduleDay('2026-12-21');
+  context.chooseScheduleSlot('09-12');
+  assert.equal(vm.runInContext('state.agendamento.label', context), 'seg 21/12 · 9h–12h');
+
+  const empty = loadScheduleScript({ fetch: agendaFetch([]) });
+  vm.runInContext("state.sacola = { torta: 1 }", empty.context);
+  empty.context.setupWhenOption();
+  empty.elements['bag-when'].choose('scheduled');
+  await flush();
+  assert.match(empty.elements['bag-schedule'].innerHTML, /Sem horários disponíveis nos próximos dias\./);
+});
+
+test('T17: a made-to-order item locks the order on "Agendar" and makes WhatsApp required', async () => {
+  const products = [
+    { id: 'bolo', nome: 'Bolo', sobEncomenda: true, antecedenciaHoras: 48 },
+    { id: 'torta', nome: 'Torta', sobEncomenda: false },
+  ];
+  const { context, elements, radios } = loadScheduleScript({ products, fetch: agendaFetch() });
+  vm.runInContext("state.sacola = { torta: 1 }", context);
+  context.setupWhenOption();
+  assert.equal(radios.asap.disabled, false);
+  assert.equal(elements['customer-phone'].required, false);
+
+  vm.runInContext("state.sacola = { torta: 1, 'bolo|grande': 1 }", context);
+  context.updateWhenOptions();
+  assert.equal(vm.runInContext('state.quando', context), 'scheduled');
+  assert.equal(radios.scheduled.checked, true);
+  assert.equal(radios.asap.disabled, true);
+  assert.equal(elements['customer-phone'].required, true);
+  assert.equal(elements['customer-phone-hint'].textContent, '(obrigatório para agendar)');
+  assert.equal(elements['bag-made-to-order'].textContent, 'Este pedido tem item sob encomenda: escolha uma data. Antecedência mínima: 2 dias.');
+  assert.equal(elements['bag-made-to-order'].classList.contains('hidden'), false);
+
+  vm.runInContext("state.sacola = { torta: 1 }", context);
+  context.updateWhenOptions();
+  assert.equal(radios.asap.disabled, false);
+  assert.equal(elements['bag-made-to-order'].classList.contains('hidden'), true);
+
+  const card = context.cardHtml({ id: 'bolo', nome: 'Bolo', categoria: 'x', preco: 10, sobEncomenda: true }, 0);
+  assert.match(card, />Sob encomenda</);
+  assert.doesNotMatch(context.cardHtml({ id: 'torta', nome: 'Torta', categoria: 'x', preco: 10 }, 0), /Sob encomenda/);
+});
+
+test('T18: the order carries the schedule, the message shows it and a sold-out slot clears the choice', async () => {
+  const products = [{ id: 'bolo', nome: 'Bolo', categoria: 'x', preco: 50, sobEncomenda: false }];
+  let orderResponse;
+  const fetch = async (url) => (url.includes('/agenda') ? agendaFetch()() : orderResponse());
+  const { context, elements, requests } = loadScheduleScript({ products, fetch });
+  const inputs = {
+    'customer-name': { value: 'Ana', reportValidity() {} },
+    'delivery-address': { value: '' },
+    'bag-notes': { value: '' },
+    'bag-send': { disabled: false },
+    'bag-send-label': { textContent: 'Enviar' },
+    'bag-fulfillment': { querySelector: () => ({ value: 'pickup' }) },
+  };
+  Object.assign(elements, inputs);
+  const popup = { closed: false, close() { this.closed = true; }, location: {} };
+  context.window.open = () => popup;
+  vm.runInContext("state.sacola = { bolo: 1 }", context);
+  context.setupWhenOption();
+  elements['bag-when'].choose('scheduled');
+  await flush();
+
+  elements['customer-phone'].value = '(41) 99999-1234';
+  await assert.rejects(context.submitOrder(), /Escolha a data e o horário\./);
+  assert.equal(requests.filter((request) => request.url.endsWith('/api/orders')).length, 0);
+
+  context.chooseScheduleSlot('15-18');
+  orderResponse = async () => ({ ok: false, status: 409, json: async () => ({ error: 'Essa faixa acabou de esgotar. Escolha outro horário.' }) });
+  await assert.rejects(context.submitOrder(), /acabou de esgotar/);
+  const sent = JSON.parse(requests.find((request) => request.url.endsWith('/api/orders')).options.body);
+  assert.deepEqual(sent.agendamento, { data: '2026-12-19', faixa: '15-18' });
+  assert.equal(vm.runInContext('state.agendamento', context), null);
+  await flush();
+  assert.equal(requests.filter((request) => request.url.includes('/agenda')).length, 2);
+
+  const message = new URL(context.buildWhatsAppUrl({
+    id: '12345678-abcd', number: '1912090000', customerName: 'Ana', customerPhone: '41999991234',
+    items: [{ quantity: 1, name: 'Bolo', unitPriceCents: 5000 }], fulfillment: 'pickup', subtotalCents: 5000,
+    notes: '', scheduledLabel: 'sáb 19/12 · 15h–18h',
+  })).searchParams.get('text');
+  assert.match(message, /🧾 Pedido \*1912090000\*\n📅 \*Agendado para:\* sáb 19\/12 · 15h–18h\n/);
+});

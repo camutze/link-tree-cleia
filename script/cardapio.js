@@ -41,7 +41,13 @@ const state = {
   sacola: {}, // { [chave]: quantidade }; chave = id do produto ou "produto|tamanho"
   tamanhoEscolhido: {}, // { [id do produto]: id do tamanho selecionado no card }
   unidadeId: requestedUnitId(),
+  quando: 'asap', // 'asap' (o quanto antes) ou 'scheduled' (agendado)
+  diaAgenda: null, // dia aberto na escolha de horário
+  agendamento: null, // { data, faixa, label } escolhidos
 };
+// Agenda carregada para os itens da sacola (key = ids dos produtos); days null = carregando.
+let agendaState = { key: null, days: null, error: '' };
+let agendaRequest = 0;
 let orderSubmitting = false;
 
 const $ = (sel) => document.querySelector(sel);
@@ -250,7 +256,7 @@ function cardHtml(bolo, index) {
     <article class="menu-card fade-in-up flex flex-col overflow-hidden rounded-3xl bg-white ring-1 ring-black/5" style="--accent:${categoria?.cor || COR_PADRAO};animation-delay:${Math.min(index, 8) * 0.04}s">
       <div class="relative aspect-[4/3] overflow-hidden" style="background:${productBackground(bolo)}">
         ${productVisual(bolo)}
-        <div class="absolute left-3 top-3 flex flex-wrap gap-1.5">${tags}</div>
+        <div class="absolute left-3 top-3 flex flex-wrap gap-1.5">${bolo.sobEncomenda ? '<span class="rounded-full bg-bolaria-oliveDark/90 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm">Sob encomenda</span>' : ''}${tags}</div>
       </div>
       <div class="card-accent h-1 w-full"></div>
       <div class="flex flex-1 flex-col gap-3 p-5">
@@ -391,6 +397,162 @@ function setupDeliveryOption() {
   updateDeliveryFields();
 }
 
+/* ---------- Agendamento (encomendas) ---------- */
+function scheduleEnabled() {
+  return Boolean(unidadeAtiva()?.agenda?.enabled);
+}
+
+function bagProductIds() {
+  return [...new Set(Object.keys(state.sacola).map((key) => key.split('|')[0]))].sort();
+}
+
+/** Itens sob encomenda na sacola obrigam o agendamento; devolve também a maior antecedência. */
+function bagMadeToOrder() {
+  const products = bagProductIds().map((id) => bolos.find((bolo) => bolo.id === id)).filter((bolo) => bolo?.sobEncomenda);
+  return {
+    required: products.length > 0,
+    leadHours: Math.max(0, ...products.map((bolo) => Number(bolo.antecedenciaHoras) || 0)),
+  };
+}
+
+function leadTimeLabel(hours) {
+  if (hours % 24 === 0) return hours === 24 ? '1 dia' : `${hours / 24} dias`;
+  return hours === 1 ? '1 hora' : `${hours} horas`;
+}
+
+/** Mostra "Para quando?" se a loja agenda pelo site e mantém sacola, WhatsApp e horários coerentes. */
+function updateWhenOptions() {
+  const fieldset = $('#bag-when');
+  if (!fieldset) return;
+  const enabled = scheduleEnabled();
+  const madeToOrder = bagMadeToOrder();
+  if (!enabled) state.quando = 'asap';
+  else if (madeToOrder.required) state.quando = 'scheduled';
+  const scheduled = state.quando === 'scheduled';
+  if (!scheduled) state.agendamento = null;
+
+  fieldset.classList.toggle('hidden', !enabled);
+  const asap = fieldset.querySelector('input[value="asap"]');
+  asap.checked = !scheduled;
+  asap.disabled = enabled && madeToOrder.required;
+  fieldset.querySelector('input[value="scheduled"]').checked = scheduled;
+
+  const notice = $('#bag-made-to-order');
+  const showNotice = enabled && madeToOrder.required;
+  notice.classList.toggle('hidden', !showNotice);
+  notice.textContent = showNotice
+    ? `Este pedido tem item sob encomenda: escolha uma data.${madeToOrder.leadHours ? ` Antecedência mínima: ${leadTimeLabel(madeToOrder.leadHours)}.` : ''}`
+    : '';
+
+  const phone = $('#customer-phone');
+  phone.required = scheduled;
+  $('#customer-phone-hint').textContent = scheduled ? '(obrigatório para agendar)' : '(opcional)';
+
+  $('#bag-schedule').classList.toggle('hidden', !scheduled);
+  if (!scheduled) return;
+  if (agendaState.key !== bagProductIds().join(',')) loadAgenda();
+  else renderSchedule();
+}
+
+function setupWhenOption() {
+  const fieldset = $('#bag-when');
+  if (!fieldset) return;
+  fieldset.addEventListener('change', (event) => {
+    state.quando = event.target.value === 'scheduled' ? 'scheduled' : 'asap';
+    updateWhenOptions();
+  });
+  updateWhenOptions();
+}
+
+/** Busca os dias e faixas com vaga para a loja e os itens da sacola (antecedência das encomendas). */
+async function loadAgenda() {
+  const ids = bagProductIds();
+  const request = ++agendaRequest;
+  agendaState = { key: ids.join(','), days: null, error: '' };
+  renderSchedule();
+  let days = null;
+  let error = '';
+  try {
+    const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
+    if (!apiUrl) throw new Error('O endereço do serviço de pedidos não está configurado.');
+    const query = ids.length ? `?itens=${encodeURIComponent(ids.join(','))}` : '';
+    const response = await fetch(`${apiUrl}/api/units/${encodeURIComponent(unidadeAtiva().id)}/agenda${query}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(data.days)) throw new Error(data.error || 'Não foi possível carregar os horários.');
+    days = data.days;
+  } catch (failure) {
+    error = failure.message || 'Não foi possível carregar os horários.';
+  }
+  if (request !== agendaRequest) return; // a sacola mudou e outra busca já começou
+  agendaState = { key: agendaState.key, days, error };
+  // A escolha anterior só continua se a faixa ainda tiver vaga.
+  const chosen = state.agendamento;
+  if (chosen && !days?.some((day) => day.date === chosen.data
+    && day.slots.some((slot) => slot.id === chosen.faixa && slot.disponivel))) {
+    state.agendamento = null;
+  }
+  if (!days?.some((day) => day.date === state.diaAgenda)) {
+    state.diaAgenda = state.agendamento?.data
+      || days?.find((day) => day.slots.some((slot) => slot.disponivel))?.date
+      || null;
+  }
+  renderSchedule();
+}
+
+function renderSchedule() {
+  const box = $('#bag-schedule');
+  if (!box) return;
+  const message = (text, tone = 'text-bolaria-forest/75') => `<p class="text-sm ${tone}">${escapeHtml(text)}</p>`;
+  if (agendaState.error) {
+    box.innerHTML = message(agendaState.error, 'text-red-700');
+    return;
+  }
+  if (!agendaState.days) {
+    box.innerHTML = message('Carregando horários…');
+    return;
+  }
+  if (!agendaState.days.length) {
+    box.innerHTML = message('Sem horários disponíveis nos próximos dias.');
+    return;
+  }
+  const day = agendaState.days.find((item) => item.date === state.diaAgenda);
+  const buttonClass = 'size-option rounded-xl border px-3 py-1.5 text-xs font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-bolaria-gold';
+  box.innerHTML = `
+    <p class="text-sm font-semibold text-bolaria-forest">Dia</p>
+    <div class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="radiogroup" aria-label="Dia do pedido">
+      ${agendaState.days.map((item) => `
+        <button type="button" role="radio" aria-checked="${item.date === state.diaAgenda}"
+          ${item.slots.some((slot) => slot.disponivel) ? '' : 'disabled'}
+          data-schedule-day="${escapeHtml(item.date)}" class="${buttonClass} shrink-0 whitespace-nowrap">${escapeHtml(item.label)}</button>`).join('')}
+    </div>
+    ${day ? `
+      <p class="text-sm font-semibold text-bolaria-forest">Horário</p>
+      <div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Horário do pedido">
+        ${day.slots.map((slot) => `
+          <button type="button" role="radio"
+            aria-checked="${state.agendamento?.data === day.date && state.agendamento?.faixa === slot.id}"
+            ${slot.disponivel ? '' : 'disabled'} data-schedule-slot="${escapeHtml(slot.id)}" class="${buttonClass} text-left">
+            <span class="block">${escapeHtml(slot.label)}</span>
+            ${slot.disponivel ? '' : '<span class="block font-normal">esgotado</span>'}
+          </button>`).join('')}
+      </div>` : ''}
+    ${state.agendamento ? `<p class="text-sm font-semibold text-bolaria-oliveDark">📅 ${escapeHtml(state.agendamento.label)}</p>` : ''}`;
+}
+
+function chooseScheduleDay(date) {
+  if (!agendaState.days?.some((day) => day.date === date)) return;
+  state.diaAgenda = date;
+  renderSchedule();
+}
+
+function chooseScheduleSlot(slotId) {
+  const day = agendaState.days?.find((item) => item.date === state.diaAgenda);
+  const slot = day?.slots.find((item) => item.id === slotId && item.disponivel);
+  if (!slot) return;
+  state.agendamento = { data: day.date, faixa: slot.id, label: `${day.label} · ${slot.label}` };
+  renderSchedule();
+}
+
 function showMenuStatus(message) {
   const status = $('#menu-status');
   status.textContent = message;
@@ -522,6 +684,7 @@ function renderBag() {
   }
   $('#bag-subtotal').textContent = formatCurrency(bagSubtotalCents() / 100);
   $('#bag-footer').classList.toggle('hidden', !ids.length);
+  if (ids.length) updateWhenOptions();
   refreshIcons();
 }
 
@@ -537,6 +700,7 @@ function buildWhatsAppUrl(order) {
   const msg = [
     `🧁 *Novo pedido · La Bolaria ${unit.nome}*`,
     `🧾 Pedido *${order.number || order.id.slice(0, 8)}*`,
+    ...(order.scheduledLabel ? [`📅 *Agendado para:* ${order.scheduledLabel}`] : []),
     '',
     `👤 *Cliente:* ${order.customerName}`,
     ...(order.customerPhone ? [`📱 *WhatsApp:* ${formatPhone(order.customerPhone)}`] : []),
@@ -638,6 +802,13 @@ function bindEvents() {
     selectCategoria('todos');
   });
 
+  $('#bag-schedule')?.addEventListener('click', (e) => {
+    const day = e.target.closest('[data-schedule-day]');
+    const slot = e.target.closest('[data-schedule-slot]');
+    if (day) chooseScheduleDay(day.dataset.scheduleDay);
+    if (slot) chooseScheduleSlot(slot.dataset.scheduleSlot);
+  });
+
   document.addEventListener('click', (e) => {
     const sizeButton = e.target.closest('[data-size]');
     const add = e.target.closest('[data-add]');
@@ -714,6 +885,14 @@ async function submitOrder() {
     $('#delivery-address').reportValidity();
     throw new Error('Informe o endereço onde deseja receber o pedido.');
   }
+  const schedule = state.quando === 'scheduled' ? state.agendamento : null;
+  if (state.quando === 'scheduled') {
+    if (!customerPhone) {
+      $('#customer-phone').reportValidity();
+      throw new Error('Informe seu WhatsApp para agendar o pedido.');
+    }
+    if (!schedule) throw new Error('Escolha a data e o horário.');
+  }
   const popup = window.open('about:blank', '_blank');
   if (!popup) throw new Error('Permita a abertura de uma nova guia para continuar no WhatsApp.');
   const button = $('#bag-send');
@@ -739,6 +918,7 @@ async function submitOrder() {
           const [productId, variantId] = key.split('|');
           return variantId ? { productId, variantId, quantity } : { productId, quantity };
         }),
+        ...(schedule ? { agendamento: { data: schedule.data, faixa: schedule.faixa } } : {}),
       }),
     });
     let order;
@@ -747,9 +927,18 @@ async function submitOrder() {
     } catch {
       throw new Error(`Resposta inválida ao registrar o pedido (${response.status}).`);
     }
+    if (response.status === 409 && schedule) {
+      // A faixa esgotou enquanto o cliente decidia: limpa a escolha e recarrega os horários.
+      state.agendamento = null;
+      agendaState.key = null;
+      updateWhenOptions();
+    }
     if (!response.ok) throw new Error(order.error || 'Não foi possível registrar o pedido.');
     orderSaved = true;
     state.sacola = {};
+    state.quando = 'asap';
+    state.agendamento = null;
+    agendaState = { key: null, days: null, error: '' };
     saveBag();
     renderBag();
     renderGrid();
@@ -779,6 +968,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadRemoteMenu();
   renderUnitDetails();
   setupDeliveryOption();
+  setupWhenOption();
   if (!categorias.some((category) => category.id === state.categoria)) {
     state.categoria = 'todos';
     const url = new URL(window.location.href);

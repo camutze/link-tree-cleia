@@ -50,7 +50,7 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
 
 **Infraestrutura**
 - Worker `link-tree-cleia` em `https://cleia.camutze.com`; D1 e R2 `la-bolaria-cardapio` (IDs e bindings em [wrangler.toml](./wrangler.toml)).
-- Migrations **0001 a 0013** aplicadas.
+- Migrations **0001 a 0014** aplicadas.
 - Os arquivos estáticos não passam pelo Worker (`run_worker_first` com exclusões no `wrangler.toml`).
 - `/api/menu` fica 60 s no cache de borda e chega ao navegador com `no-cache`, porque a zona tem um Browser Cache TTL de 4 h que sobrescreveria um `max-age=0`.
 - Toda alteração administrativa no catálogo, nas lojas ou no backup invalida o cache do POP atual. Nos outros POPs a mudança pode levar até 60 s para aparecer.
@@ -115,7 +115,7 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
 - [cloudflare/catalog.mjs](./cloudflare/catalog.mjs): cardápio, categorias, produtos, tamanhos e fotos. [cloudflare/units.mjs](./cloudflare/units.mjs): lojas.
 - [cloudflare/orders.mjs](./cloudflare/orders.mjs): pedidos, decisões, fechamento e link do PDF. [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs): PDF, número do pedido e QR code.
 - [cloudflare/backup.mjs](./cloudflare/backup.mjs) e [cloudflare/backup-archive.mjs](./cloudflare/backup-archive.mjs): backup e formato ZIP.
-- [cloudflare/schedule.mjs](./cloudflare/schedule.mjs): regras puras dos pedidos agendados (parte 1 do [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md)). Ainda não é usado pelo Worker.
+- [cloudflare/schedule.mjs](./cloudflare/schedule.mjs): regras puras dos pedidos agendados (parte 1 do [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md)). Usado por catálogo, lojas, pedidos e backup; o andamento está no [TAREFAS-AGENDAMENTOS.md](./TAREFAS-AGENDAMENTOS.md).
 - [cloudflare/migrations/](./cloudflare/migrations/): schema do D1.
 - [pages/stores.html](./pages/stores.html) e [script/stores.js](./script/stores.js): página inicial e login direto.
 - [linktree.html](./linktree.html) e [script/links.js](./script/links.js): Linktree.

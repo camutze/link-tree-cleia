@@ -27,7 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T01 a T14 feitas e publicadas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T15.
+**Andamento (12/12/2026):** T01 a T18 feitas e publicadas (o cardápio já tem a escolha de data, mas a agenda segue desligada nas lojas). A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T19.
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
@@ -198,7 +198,7 @@ O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio
 
 Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./script/cardapio.js). Ao terminar cada cartão, incremente o `cardapio.js?v=N`.
 
-### [ ] T15 · Bloco "Para quando?" na sacola
+### [x] T15 · Bloco "Para quando?" na sacola
 - **HTML:** logo abaixo do `<fieldset id="bag-fulfillment">`, crie um `<fieldset id="bag-when" class="hidden">` com dois botões no **mesmo estilo** dos de Retirar/Entrega: **O quanto antes** (`value="asap"`, marcado) e **Agendar** (`value="scheduled"`). Embaixo, um `<div id="bag-schedule" class="hidden">` vazio.
 - **JS:**
   - no `state`, acrescente `agendamento: null` e `quando: 'asap'`;
@@ -207,7 +207,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 - **Teste:** com `agenda.enabled` falso, o fieldset fica escondido; com verdadeiro, aparece e alterna.
 - **Publicar:** não.
 
-### [ ] T16 · Dias e faixas disponíveis
+### [x] T16 · Dias e faixas disponíveis
 - Ao escolher "Agendar", chame `GET ${LABOLARIA_API_URL}/api/units/<id>/agenda?itens=<ids da sacola>`. Os ids dos produtos saem das chaves de `state.sacola`, cortando no `|`.
 - Renderize em `#bag-schedule`:
   - os dias, numa fileira rolável de botões (`day.label`);
@@ -218,7 +218,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 - **Teste:** com um `fetch` falso, a escolha preenche `state.agendamento`.
 - **Publicar:** não.
 
-### [ ] T17 · Sob encomenda e WhatsApp obrigatório
+### [x] T17 · Sob encomenda e WhatsApp obrigatório
 - Se algum produto da sacola tiver `sobEncomenda`:
   - "Agendar" fica marcado e "O quanto antes" desabilitado;
   - mostre o aviso "Este pedido tem item sob encomenda: escolha uma data." e, se houver, a maior `antecedenciaHoras`.
@@ -227,7 +227,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 - **Teste:** sacola com item sob encomenda trava em "Agendar"; o WhatsApp vira `required`.
 - **Publicar:** não.
 
-### [ ] T18 · Enviar o pedido agendado
+### [x] T18 · Enviar o pedido agendado
 - `submitOrder`:
   - com `state.quando === 'scheduled'`, sem `state.agendamento` mostre "Escolha a data e o horário." e não envie;
   - com a escolha feita, envie `agendamento: { data, faixa }`.
