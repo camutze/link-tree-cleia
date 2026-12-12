@@ -19,14 +19,18 @@ Tamanho: **P** = horas, **M** = um dia, **G** = vários dias.
 
 ## 2. Pedidos agendados e Google Agenda (G)
 
-O plano completo, pronto para outro agente implementar, está em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md).
+O plano completo, dividido em 10 partes, está em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md) (seção 13). Antes da parte 3, confirmar com o usuário as decisões da seção 2 do plano, ou seguir com os padrões.
 
-1. [ ] Etapa 0: o usuário confirma as decisões da seção 2 do plano, ou manda seguir com os padrões sugeridos.
-2. [ ] Etapas 1 a 4: banco, regras, API e backup v3.
-3. [ ] Etapa 5: cardápio, com o bloco "Para quando?".
-4. [ ] Etapas 6 e 7: painel, PDF e mensagens.
-5. [ ] Etapa 8: botão "Adicionar ao Google Agenda".
-6. [ ] Etapa 9 (opcional): sincronização automática com o Google Agenda.
+1. [x] Regras puras (`cloudflare/schedule.mjs` + testes).
+2. [ ] Migration 0014 (backup do D1 antes).
+3. [ ] Worker: catálogo e lojas (menu, produto sob encomenda, agenda da loja).
+4. [ ] Worker: pedidos públicos (agenda com vagas, pedido agendado com vaga garantida).
+5. [ ] Worker: painel e fechamento (lista Agendados, fechamento que preserva encomendas futuras, PDF).
+6. [ ] Backup v3.
+7. [ ] Cardápio: "Para quando?".
+8. [ ] Painel: agenda da loja e produto sob encomenda.
+9. [ ] Painel: pedidos agendados e botão do Google Agenda.
+10. [ ] Conferência final em produção e documentação.
 
 ## 3. Motoboys e rotas (futuro, G)
 

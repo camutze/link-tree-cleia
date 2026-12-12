@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_SCHEDULE,
+  addDays,
+  availableDays,
+  brasiliaToday,
+  dayLabel,
+  isValidDate,
+  normalizeScheduleConfig,
+  publicScheduleConfig,
+  requiredLeadHours,
+  scheduledLabel,
+  slotLabelFromId,
+  slotStartEpoch,
+  validateScheduleChoice,
+  validateScheduleConfig,
+} from '../cloudflare/schedule.mjs';
+
+// 12/12/2026 é sábado; 13/12 é domingo (fechado no padrão); 25/12 é sexta.
+const enabled = (overrides = {}) => validateScheduleConfig({ ...DEFAULT_SCHEDULE, enabled: true, ...overrides }).config;
+const at = (iso) => Date.parse(iso); // sempre com offset explícito
+
+test('dates and labels are computed in Brasília time, not in the server time zone', () => {
+  // 02:59 UTC de 12/12 = 23:59 de 11/12 em Brasília; 03:01 UTC = 00:01 de 12/12.
+  assert.deepEqual(brasiliaToday(Date.UTC(2026, 11, 12, 2, 59)), { date: '2026-12-11', hour: 23, minute: 59 });
+  assert.deepEqual(brasiliaToday(Date.UTC(2026, 11, 12, 3, 1)), { date: '2026-12-12', hour: 0, minute: 1 });
+  assert.equal(slotStartEpoch('2026-12-19', '09-12'), Date.UTC(2026, 11, 19, 12));
+  assert.ok(Number.isNaN(slotStartEpoch('2026-02-30', '09-12')));
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(dayLabel('2026-12-19'), 'sáb 19/12');
+  assert.equal(slotLabelFromId('09-12'), '9h–12h');
+  assert.equal(isValidDate('2026-02-29'), false);
+  assert.equal(isValidDate('2028-02-29'), true);
+});
+
+test('schedule config is validated and normalized, with safe defaults', () => {
+  const { config } = validateScheduleConfig({
+    enabled: true,
+    closedWeekdays: [1, 0],
+    blockedDates: ['2026-12-25', '2026-12-24'],
+    slots: [{ id: '14-17', capacity: 3 }, { id: '08-11', label: ' Manhã ', capacity: 2 }],
+  });
+  assert.deepEqual(config, {
+    enabled: true,
+    leadTimeHours: 24,
+    maxDaysAhead: 30,
+    closedWeekdays: [0, 1],
+    blockedDates: ['2026-12-24', '2026-12-25'],
+    slots: [{ id: '08-11', label: 'Manhã', capacity: 2 }, { id: '14-17', label: '14h–17h', capacity: 3 }],
+  });
+
+  const errors = [
+    [null, /Agenda inválida/],
+    [{ enabled: 'sim' }, /ativo/],
+    [{ leadTimeHours: -1 }, /antecedência/],
+    [{ leadTimeHours: 1.5 }, /antecedência/],
+    [{ maxDaysAhead: 0 }, /dias à frente/],
+    [{ closedWeekdays: [7] }, /Dias fechados/],
+    [{ closedWeekdays: [0, 0] }, /Dias fechados/],
+    [{ closedWeekdays: [0, 1, 2, 3, 4, 5, 6] }, /pelo menos um dia/],
+    [{ blockedDates: ['2026-13-01'] }, /Datas bloqueadas/],
+    [{ blockedDates: ['2026-12-25', '2026-12-25'] }, /Datas bloqueadas/],
+    [{ slots: [] }, /de 1 a 8 faixas/],
+    [{ slots: [{ id: '12-09', capacity: 1 }] }, /início antes do fim/],
+    [{ slots: [{ id: '9-12', capacity: 1 }] }, /início antes do fim/],
+    [{ slots: [{ id: '09-12', capacity: 1 }, { id: '09-12', capacity: 2 }] }, /repetida/],
+    [{ slots: [{ id: '09-12', capacity: 0 }] }, /limite/],
+    [{ slots: [{ id: '09-12', label: 'x'.repeat(21), capacity: 1 }] }, /20 caracteres/],
+  ];
+  for (const [body, message] of errors) {
+    assert.match(validateScheduleConfig(body).error, message, JSON.stringify(body));
+  }
+
+  // Banco: vazio, quebrado ou inválido vira o padrão, que começa desligado.
+  assert.deepEqual(normalizeScheduleConfig(''), structuredClone(DEFAULT_SCHEDULE));
+  assert.deepEqual(normalizeScheduleConfig('{quebrado'), structuredClone(DEFAULT_SCHEDULE));
+  assert.deepEqual(normalizeScheduleConfig('{"enabled":true,"slots":[]}'), structuredClone(DEFAULT_SCHEDULE));
+  assert.equal(normalizeScheduleConfig('{"enabled":true}').enabled, true);
+  assert.equal(normalizeScheduleConfig('{}').enabled, false);
+
+  // O cardápio não vê os limites de cada faixa.
+  assert.deepEqual(publicScheduleConfig(enabled()).slots[0], { id: '09-12', label: '9h–12h' });
+});
+
+test('available days skip closed and blocked days, respect lead time and show full slots', () => {
+  const config = enabled({ maxDaysAhead: 3, blockedDates: ['2026-12-14'] });
+  // Sábado 12/12, 10:00 em Brasília, antecedência de 24 h: o resto do sábado não cumpre o prazo,
+  // domingo 13 é fechado e segunda 14 está bloqueada; terça 15 tem todas as faixas.
+  const now = at('2026-12-12T10:00:00-03:00');
+  const days = availableDays(config, { now, counts: { '2026-12-15|09-12': 5, '2026-12-15|12-15': 4 } });
+  assert.deepEqual(days.map((day) => day.date), ['2026-12-15']);
+  assert.equal(days[0].label, 'ter 15/12');
+  assert.deepEqual(days[0].slots, [
+    { id: '09-12', label: '9h–12h', vagas: 0, disponivel: false },
+    { id: '12-15', label: '12h–15h', vagas: 1, disponivel: true },
+    { id: '15-18', label: '15h–18h', vagas: 5, disponivel: true },
+  ]);
+
+  // Antecedência que atravessa o dia: com 0 h, sábado às 10:00 ainda oferece 12h–15h e 15h–18h de hoje
+  // (domingo, o único outro dia no alcance, é fechado).
+  const sameDay = availableDays(enabled({ leadTimeHours: 0, maxDaysAhead: 1 }), { now });
+  assert.deepEqual(sameDay.map((day) => [day.date, day.slots.map((slot) => slot.id)]), [['2026-12-12', ['12-15', '15-18']]]);
+
+  // Item com antecedência maior que a da loja (48 h) empurra a primeira data.
+  const lead = requiredLeadHours(config, [null, 48, 12]);
+  assert.equal(lead, 48);
+  const withItem = availableDays(enabled({ maxDaysAhead: 5 }), { now, leadHours: lead });
+  assert.equal(withItem[0].date, '2026-12-14');
+  assert.deepEqual(withItem[0].slots.map((slot) => slot.id), ['12-15', '15-18']);
+
+  // Contagens também podem vir num Map; agenda desligada não oferece nada.
+  const fromMap = availableDays(config, { now, counts: new Map([['2026-12-15|15-18', 2]]) });
+  assert.equal(fromMap[0].slots[2].vagas, 3);
+  assert.deepEqual(availableDays(DEFAULT_SCHEDULE, { now }), []);
+});
+
+test('the customer choice is checked again in the Worker', () => {
+  const config = enabled({ blockedDates: ['2026-12-25'] });
+  const now = at('2026-12-12T10:00:00-03:00');
+  const choose = (date, slotId, leadHours) => validateScheduleChoice(config, { date, slotId, now, leadHours });
+
+  assert.deepEqual(choose('2026-12-15', '09-12'), { ok: true, slot: { id: '09-12', label: '9h–12h', capacity: 5 } });
+  assert.match(validateScheduleChoice(DEFAULT_SCHEDULE, { date: '2026-12-15', slotId: '09-12', now }).error, /não está aceitando/);
+  assert.match(choose('15/12/2026', '09-12').error, /data válida/);
+  assert.match(choose('2026-12-15', '08-09').error, /faixa de horário válida/);
+  assert.match(choose('2026-12-11', '09-12').error, /entre hoje e os próximos 30 dias/);
+  assert.match(choose('2027-01-12', '09-12').error, /entre hoje e os próximos 30 dias/);
+  assert.match(choose('2026-12-13', '09-12').error, /não atende nessa data/); // domingo
+  assert.match(choose('2026-12-25', '09-12').error, /não atende nessa data/); // bloqueada
+  assert.match(choose('2026-12-12', '15-18').error, /24 h de antecedência/);
+  assert.match(choose('2026-12-14', '09-12', 48).error, /48 h de antecedência/);
+  assert.equal(choose('2026-12-14', '12-15', 48).ok, true);
+  assert.equal(choose('2026-12-15', '09-12').status, undefined);
+  assert.equal(choose('2026-12-13', '09-12').status, 400);
+});
+
+test('scheduled label keeps working when the slot is removed from the config', () => {
+  const config = enabled({ slots: [{ id: '09-12', label: 'Manhã', capacity: 5 }] });
+  assert.equal(scheduledLabel(config, '2026-12-19', '09-12'), 'sáb 19/12 · Manhã');
+  assert.equal(scheduledLabel(config, '2026-12-19', '15-18'), 'sáb 19/12 · 15h–18h');
+  assert.equal(scheduledLabel(null, '2026-12-19', '15-18'), 'sáb 19/12 · 15h–18h');
+  assert.equal(scheduledLabel(config, '', '09-12'), '');
+});

@@ -2,6 +2,8 @@
 
 Plano completo para um agente implementar a tarefa 2 do [TAREFAS.md](./TAREFAS.md). Escrito em 12/12/2026, a partir do código em `main`. Leia antes o [AGENTS.md](./AGENTS.md); as regras de publicação de lá valem aqui.
 
+**Como usar:** o trabalho está dividido em **10 partes** (seção 13), feitas em ordem, uma por vez. As seções 4 a 12 descrevem *o que* construir; a seção 13 diz *em que ordem* e qual seção cada parte cobre. **Parte 1 concluída; a próxima é a parte 2.**
+
 ## 1. Objetivo e resultado esperado
 
 O cliente escolhe **para quando** quer o pedido:
@@ -95,58 +97,21 @@ ALTER TABLE units ADD COLUMN schedule_config TEXT NOT NULL DEFAULT '{}';
 
 O código antigo ignora as colunas novas, então aplicar a migration antes é seguro.
 
-## 5. Etapa 2: módulo de regras `cloudflare/schedule.mjs`
+## 5. Etapa 2: módulo de regras `cloudflare/schedule.mjs` (✅ feito na parte 1)
 
-Funções **puras**, sem D1, testadas em `tests/schedule.test.mjs`. O Worker e o PDF importam daqui.
+[cloudflare/schedule.mjs](./cloudflare/schedule.mjs) já existe, com testes em [tests/schedule.test.mjs](./tests/schedule.test.mjs). São funções **puras**, sem D1; o Worker e o PDF importam daqui. Resumo da API:
 
-```js
-export const DEFAULT_SCHEDULE = {
-  enabled: false, leadTimeHours: 24, maxDaysAhead: 30, closedWeekdays: [0], blockedDates: [],
-  slots: [
-    { id: '09-12', label: '9h–12h', capacity: 5 },
-    { id: '12-15', label: '12h–15h', capacity: 5 },
-    { id: '15-18', label: '15h–18h', capacity: 5 },
-  ],
-};
-
-// Lê units.schedule_config (texto) e devolve a config completa com os padrões. JSON inválido = DEFAULT_SCHEDULE.
-export function normalizeScheduleConfig(text) {}
-
-// Valida o corpo do PUT do painel. Devolve { config } ou { error } com mensagem em português.
-// Regras:
-// - leadTimeHours: inteiro de 0 a 720;
-// - maxDaysAhead: inteiro de 1 a 90;
-// - closedWeekdays: inteiros de 0 a 6, sem repetir;
-// - blockedDates: até 100 datas 'AAAA-MM-DD' válidas;
-// - slots: de 1 a 8, com id /^\d{2}-\d{2}$/ e início < fim, até 21h; label até 20 caracteres;
-//   capacity inteiro de 1 a 100; ids únicos.
-export function validateScheduleConfig(body) {}
-
-// Data de hoje ('AAAA-MM-DD') e hora atual em America/Sao_Paulo, via Intl.DateTimeFormat#formatToParts.
-export function brasiliaToday(now = Date.now()) {}
-
-// Início da faixa em epoch ms. O Brasil não tem horário de verão desde 2019, então use o offset
-// fixo '-03:00' só aqui: Date.parse(`${date}T${hh}:00:00-03:00`). Uma função só, para trocar fácil.
-export function slotStartEpoch(date, slotId) {}
-
-// Antecedência efetiva do pedido: maior entre config.leadTimeHours e lead_time_hours dos itens.
-export function requiredLeadHours(config, products) {}
-
-// Dias agendáveis de hoje até maxDaysAhead, sem dias fechados nem bloqueados. Cada faixa vem com
-// a flag de antecedência cumprida e as vagas: capacity menos counts[`${date}|${slotId}`].
-// Formato: [{ date, label: 'sáb 20/12', slots: [{ id, label, vagas, disponivel }] }]
-export function availableDays(config, { now, leadHours, counts }) {}
-
-// Valida a escolha do cliente: { ok: true } ou { error, status }. O status é 400 (inválida) ou 409 (esgotou).
-export function validateScheduleChoice(config, { date, slotId, now, leadHours }) {}
-
-// "sáb 20/12 · 9h–12h", usado no cardápio, no painel, na mensagem e no PDF.
-export function scheduledLabel(config, date, slotId) {}
-```
-
-Cuidados:
-- A data e a hora sempre em `America/Sao_Paulo`, nunca no fuso do servidor.
-- Uma faixa cujo `id` sumiu da config continua sendo exibida nos pedidos antigos. Nesse caso, `scheduledLabel` usa o próprio id, por exemplo `09h–12h`.
+| Função | O que faz |
+|--------|-----------|
+| `DEFAULT_SCHEDULE` | Padrão desligado: 24 h, 30 dias, domingo fechado, faixas 09-12, 12-15 e 15-18 com 5 vagas. |
+| `validateScheduleConfig(body)` | `{ config }` normalizada (campos ausentes recebem o padrão; faixas ordenadas; rótulo padrão a partir do id) ou `{ error }`. Regras: antecedência de 0 a 720 h; de 1 a 90 dias; dias fechados de 0 a 6, sem repetir e nunca os 7; até 100 datas bloqueadas válidas; de 1 a 8 faixas com id `HH-HH` (início < fim, horas 00–23), rótulo de até 20 caracteres e de 1 a 100 vagas. |
+| `normalizeScheduleConfig(text)` | Lê `units.schedule_config`. Vazio, quebrado ou inválido vira o padrão. |
+| `publicScheduleConfig(config)` | O que vai para `/api/menu`, sem os limites de vagas. |
+| `requiredLeadHours(config, itemLeadTimes)` | A maior antecedência entre a da loja e a dos itens (`null` = usa a da loja). |
+| `availableDays(config, { now, leadHours, counts })` | `[{ date, label: 'sáb 19/12', slots: [{ id, label, vagas, disponivel }] }]`. Omite dias fechados ou bloqueados e dias sem faixa que cumpra a antecedência; faixa cheia vem com `vagas: 0`. `counts` é um Map ou objeto `${data}|${faixa}` → pedidos. |
+| `validateScheduleChoice(config, { date, slotId, now, leadHours })` | `{ ok, slot }` ou `{ error, status: 400 }`. Não confere vagas: quem garante a vaga é o `INSERT` condicional. |
+| `scheduledLabel(config, date, slotId)` | `'sáb 19/12 · 9h–12h'`. Faixa removida da config usa o id (`15h–18h`). |
+| `brasiliaToday(now)`, `slotStartEpoch(date, slotId)`, `addDays`, `dayLabel`, `isValidDate`, `parseSlotId`, `slotLabelFromId` | Auxiliares. Hoje e hora em `America/Sao_Paulo` via `Intl`. O início da faixa usa o offset fixo `-03:00` (sem horário de verão desde 2019), só nessa função. |
 
 ## 6. Etapa 3: Worker
 
@@ -175,7 +140,7 @@ Cuidados:
 - **Com `agendamento`:**
   - loja com agendamento desligado: 400;
   - WhatsApp ausente: 400, "Informe o WhatsApp para agendar.";
-  - aplica `validateScheduleChoice` com `requiredLeadHours`.
+  - aplica `validateScheduleChoice` com `requiredLeadHours(config, leadTimesDosItens)`.
 - **Gravação com vaga garantida.** Troque o `INSERT … VALUES` por um `INSERT … SELECT` condicional, só quando houver agendamento:
   ```sql
   INSERT INTO orders (id, unit_id, ..., scheduled_date, scheduled_slot, created_at, status_updated_at)
@@ -229,7 +194,7 @@ Cuidados:
   - só aparece se `unidadeAtiva().agenda?.enabled`.
 - **Ao tocar em "Agendar":**
   - chama `GET /api/units/<id>/agenda?itens=<ids da sacola>`;
-  - mostra os dias numa fileira de botões rolável (`sáb 20/12`) e, embaixo, as faixas do dia;
+  - mostra os dias numa fileira de botões rolável (`sáb 19/12`) e, embaixo, as faixas do dia;
   - faixa sem vaga ou sem antecedência fica desabilitada, com "esgotado" ou "indisponível";
   - guarda a escolha em `state.agendamento = { data, faixa, label }`.
 - **Item sob encomenda na sacola:**
@@ -248,8 +213,8 @@ Cuidados:
 - **Aba Pedidos:**
   - terceiro botão `data-order-view="scheduled"`, "Agendados", ao lado de Pendentes e Histórico;
   - `refreshOrders('scheduled')`;
-  - a lista agrupa por data com o título "Hoje", "Amanhã" ou "sáb 20/12", com subgrupos por faixa e a contagem "3/5";
-  - todo cartão de pedido agendado (em qualquer lista) ganha a etiqueta `📅 sáb 20/12 · 9h–12h` ao lado do status.
+  - a lista agrupa por data com o título "Hoje", "Amanhã" ou "sáb 19/12", com subgrupos por faixa e a contagem "3/5";
+  - todo cartão de pedido agendado (em qualquer lista) ganha a etiqueta `📅 sáb 19/12 · 9h–12h` ao lado do status.
 - **Mensagem de aprovação (`buildOrderApprovalMessage`):** a linha `📅 Agendado para: …`, antes do resumo.
 - **Aba Lojas e backup, seção "Agenda" no cartão de cada loja** (formulário próprio, `PUT /api/admin/units/:id/agenda`):
   - ativar ou desativar;
@@ -266,7 +231,7 @@ Cuidados:
 
 ## 10. Etapa 7: PDF ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs))
 
-- Logo abaixo da faixa "PEDIDO APROVADO", entra uma faixa `AGENDADO` e um texto grande em negrito, por exemplo `SÁB 20/12 · 9h–12h`, com `addBar` e `addText` de `size: 13, bold: true`.
+- Logo abaixo da faixa "PEDIDO APROVADO", entra uma faixa `AGENDADO` e um texto grande em negrito, por exemplo `SÁB 19/12 · 9h–12h`, com `addBar` e `addText` de `size: 13, bold: true`.
 - `handleOrderReceipt` precisa passar o rótulo, porque o PDF não conhece a config da loja: calcule-o com `scheduledLabel` antes de chamar `createOrderReceiptPdf`.
 - Teste: o PDF de um pedido agendado contém o hex de `AGENDADO`, e o de um pedido comum não.
 
@@ -277,7 +242,7 @@ No cartão de um pedido agendado e **aprovado**, um link `target="_blank"` para:
 ```
 https://calendar.google.com/calendar/render?action=TEMPLATE
   &text=🧁 Pedido #1212153045 · Ana
-  &dates=20261220T090000/20261220T120000
+  &dates=20261219T090000/20261219T120000
   &ctz=America/Sao_Paulo
   &details=<itens, WhatsApp, total, link do PDF se houver>
   &location=<endereço da entrega ou "Retirada na loja <nome>">
@@ -308,21 +273,24 @@ Só com pedido explícito do usuário, porque exige configuração no Google Clo
    - uma falha do Google não desfaz a decisão: o erro vai para `orders.calendar_sync_error`, e o painel mostra "Tentar de novo".
 5. Token revogado: o painel mostra "Reconectar Google Agenda".
 
-## 13. Ordem de trabalho e commits
+## 13. As 10 partes (uma por sessão de trabalho, um commit cada)
 
-Faça um commit por etapa, sempre com os testes passando:
+Cada parte termina com `npm test` verde, commit e push. Marque aqui e no [TAREFAS.md](./TAREFAS.md) ao concluir. Até a parte 10, o agendamento fica **desligado** em todas as lojas (padrão), então publicar uma parte não muda o que o cliente vê.
 
-1. `schedule.mjs` + `tests/schedule.test.mjs` (etapa 2). Não depende da migration.
-2. Migration 0014 + Worker + mock + testes do Worker (etapas 1 e 3).
-3. Backup v3 (etapa 4).
-4. Publicação parcial, segura porque o agendamento começa desligado:
-   1. backup do D1;
-   2. `npm run db:migrate:remote`;
-   3. `npm run deploy:worker`;
-   4. conferir `/api/menu` e um pedido comum.
-5. Cardápio (etapa 5) e painel (etapas 6 e 7). Podem ir em paralelo: mexem em `script/cardapio.js` e em `script/admin/*`. Ponha os testes novos no **fim** dos arquivos de teste para evitar conflito.
-6. Botão do Google Agenda (etapa 8).
-7. Publicação e conferência final (seção 15).
+| # | Parte | Seções | Publica? | Depende de |
+|---|-------|--------|----------|------------|
+| 1 | ✅ **Regras puras:** `cloudflare/schedule.mjs` + `tests/schedule.test.mjs` | 5 | Não precisa: nada importa o módulo ainda | — |
+| 2 | **Migration 0014:** escrever, backup do D1, `npm run db:migrate:remote`, conferir o schema remoto. O código atual ignora as colunas novas | 4 | Só a migration | — |
+| 3 | **Worker, catálogo e lojas:** `/api/menu` com `agenda` e `sobEncomenda`; produto aceita `sobEncomenda` e `antecedenciaHoras`; `PUT /api/admin/units/:id/agenda`; suporte no mock e testes | 6 (menu, produtos, agenda da loja) | Sim | 1, 2 |
+| 4 | **Worker, pedidos públicos:** `GET /api/units/:id/agenda` e `POST /api/orders` com `agendamento` e `INSERT … SELECT` condicional; teste da última vaga | 6 (rota pública, `POST /api/orders`) | Sim | 3 |
+| 5 | **Worker, painel e fechamento:** `orderForAdmin` com os campos novos, `view=scheduled`, regra do `close` para encomendas futuras, PDF com `AGENDADO` | 6 (painel), 10 | Sim | 4 |
+| 6 | **Backup v3:** exportar e restaurar as colunas novas; importar v1 e v2 | 7 | Sim | 2 |
+| 7 | **Cardápio:** bloco "Para quando?", agenda com vagas, item sob encomenda, WhatsApp obrigatório, 409, linha 📅 na mensagem | 8 | Sim | 4 |
+| 8 | **Painel, configuração:** seção Agenda em cada loja e "Sob encomenda" e antecedência no produto | 9 (lojas, produto) | Sim | 3 |
+| 9 | **Painel, pedidos:** lista Agendados, etiqueta 📅 nos cartões, linha na mensagem de aprovação, botão "Adicionar ao Google Agenda" | 9 (pedidos), 11 | Sim | 5 |
+| 10 | **Conferência final:** teste no navegador, ligar a agenda de uma loja (com autorização), pedido de teste em produção e documentação final | 14 (navegador), 15 | Sim | todas |
+
+As partes 7 e 8 podem andar em paralelo, porque mexem em `script/cardapio.js` e em `script/admin/*`. Ponha os testes novos no **fim** dos arquivos de teste para evitar conflito. A sincronização automática com o Google Agenda (seção 12) fica fora das 10 partes: só com pedido explícito.
 
 ## 14. Testes
 
@@ -367,7 +335,7 @@ Faça um commit por etapa, sempre com os testes passando:
 ## 15. Publicação final e conferência em produção
 
 1. `npm test`, `git diff --check`, commit e push.
-2. Backup do D1. A migration só é necessária se ainda não tiver sido aplicada no passo 4 da seção 13.
+2. A migration já foi aplicada na parte 2. Se houver outra migration nova, faça backup do D1 antes.
 3. `npm run deploy:worker`.
 4. Conferir em produção que estes arquivos foram atualizados:
    - `/api/menu` com `agenda` e `sobEncomenda`;

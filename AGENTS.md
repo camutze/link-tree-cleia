@@ -115,6 +115,7 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
 - [cloudflare/catalog.mjs](./cloudflare/catalog.mjs): cardápio, categorias, produtos, tamanhos e fotos. [cloudflare/units.mjs](./cloudflare/units.mjs): lojas.
 - [cloudflare/orders.mjs](./cloudflare/orders.mjs): pedidos, decisões, fechamento e link do PDF. [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs): PDF, número do pedido e QR code.
 - [cloudflare/backup.mjs](./cloudflare/backup.mjs) e [cloudflare/backup-archive.mjs](./cloudflare/backup-archive.mjs): backup e formato ZIP.
+- [cloudflare/schedule.mjs](./cloudflare/schedule.mjs): regras puras dos pedidos agendados (parte 1 do [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md)). Ainda não é usado pelo Worker.
 - [cloudflare/migrations/](./cloudflare/migrations/): schema do D1.
 - [pages/stores.html](./pages/stores.html) e [script/stores.js](./script/stores.js): página inicial e login direto.
 - [linktree.html](./linktree.html) e [script/links.js](./script/links.js): Linktree.
@@ -123,4 +124,5 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
   - Scripts comuns que compartilham o escopo global, carregados nesta ordem: `core` (estado, API, abas, avisos), `catalog`, `units`, `orders`, `backup`, `main` (login e eventos).
   - Os testes carregam os scripts na mesma ordem com `loadAdminScripts`.
 - [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs) testa o Worker com um `MockDatabase` que reconhece as queries pelo texto. Uma query nova precisa de suporte no mock.
+- [tests/schedule.test.mjs](./tests/schedule.test.mjs) testa as regras de agendamento (datas em Brasília, antecedência, vagas, config).
 - [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs) testa painel, cardápio e Linktree em `vm`. Arrays criados dentro do `vm` precisam de spread (`[...arr]`) antes de um `deepEqual`.
