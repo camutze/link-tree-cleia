@@ -5,7 +5,10 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const MAX_PRODUCT_VARIANTS = 10;
 
-const MENU_CACHE_CONTROL = 'public, max-age=0, s-maxage=60';
+// Cópia no cache de borda (Cache API) por 60 s. O navegador recebe `no-cache`: a zona tem
+// "Browser Cache TTL" de 4 h, que sobrescreve `max-age=0`, mas respeita `no-cache`.
+const MENU_EDGE_CACHE_CONTROL = 'public, s-maxage=60';
+const MENU_BROWSER_CACHE_CONTROL = 'no-cache';
 
 function defaultCache() {
   return typeof caches === 'undefined' ? null : caches.default || null;
@@ -39,6 +42,7 @@ export async function menuResponse(request, env, apiOrigin, origin, ctx) {
       const cached = await cache.match(cacheKey);
       if (cached) {
         const headers = new Headers(cached.headers);
+        headers.set('Cache-Control', MENU_BROWSER_CACHE_CONTROL);
         addCorsHeaders(headers, origin);
         return new Response(cached.body, { status: cached.status, headers });
       }
@@ -50,7 +54,7 @@ export async function menuResponse(request, env, apiOrigin, origin, ctx) {
   const payload = JSON.stringify(await getMenu(env, apiOrigin));
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': MENU_CACHE_CONTROL,
+    'Cache-Control': MENU_EDGE_CACHE_CONTROL,
   });
   if (cache) {
     const cachePut = cache.put(cacheKey, new Response(payload, { status: 200, headers: new Headers(headers) }))
@@ -60,6 +64,7 @@ export async function menuResponse(request, env, apiOrigin, origin, ctx) {
     if (ctx?.waitUntil) ctx.waitUntil(cachePut);
     else await cachePut;
   }
+  headers.set('Cache-Control', MENU_BROWSER_CACHE_CONTROL);
   addCorsHeaders(headers, origin);
   return new Response(payload, { status: 200, headers });
 }

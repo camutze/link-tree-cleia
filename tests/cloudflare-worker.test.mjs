@@ -1508,13 +1508,16 @@ test('public menu uses Cloudflare edge cache with origin-safe CORS and invalidat
     const first = await worker.fetch(new Request('https://api.example.workers.dev/api/menu'), env, ctx);
     await Promise.all(pendingWrites.splice(0));
     assert.equal(first.status, 200);
-    assert.equal(first.headers.get('Cache-Control'), 'public, max-age=0, s-maxage=60');
+    // Navegador sempre revalida; só a cópia da borda dura 60 s.
+    assert.equal(first.headers.get('Cache-Control'), 'no-cache');
+    assert.equal(cachedResponses.get('https://api.example.workers.dev/api/menu').headers.get('Cache-Control'), 'public, s-maxage=60');
     assert.equal(menuDbReads, 2);
 
     const second = await worker.fetch(new Request('https://api.example.workers.dev/api/menu', {
       headers: { Origin: origin },
     }), env, ctx);
     assert.equal(second.status, 200);
+    assert.equal(second.headers.get('Cache-Control'), 'no-cache');
     assert.equal(second.headers.get('Access-Control-Allow-Origin'), origin);
     assert.equal(menuDbReads, 2);
     assert.equal((await second.json()).products[0].disponivel, true);

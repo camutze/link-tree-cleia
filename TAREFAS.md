@@ -29,7 +29,7 @@ Pedidos diretos da Cleia, com a causa já investigada. Itens de **cardápio/chec
 - [x] Tamanho selecionado mantém fundo e letra no hover ([css/style.css](./css/style.css)).
 - [x] Logo grande da página inicial abre `https://labolaria.com.br/` em nova aba (só aparece em telas médias ou maiores, como antes).
 - [x] Painel: disponibilidade com interruptor deslizante (`role="switch"`); “Sair” volta para `/`; botão “Apagar loja” com confirmação pelo nome. `DELETE /api/admin/units/:id` recusa (409) loja com pedidos, porque `orders.unit_id` é `ON DELETE RESTRICT`.
-- [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica. Depois de publicar, conferir que `/pages/admin`, `/pages/cardapio`, `/linktree` e `/<slug>` abrem e que `/api/menu` responde com `Cache-Control: public, max-age=0, s-maxage=60`.
+- [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica. Depois de publicar, conferir que `/pages/admin`, `/pages/cardapio`, `/linktree` e `/<slug>` abrem e que `/api/menu` responde com `Cache-Control: no-cache` ao navegador (a cópia na borda dura 60 s).
 
 ### A confirmar com a Cleia antes de codar
 
