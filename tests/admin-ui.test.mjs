@@ -1203,12 +1203,13 @@ test('Linktree shows WhatsApp only as a floating button, hidden when the store h
   const unit = { id: 'store-1', nome: 'Hauer', whatsapp: '+55 (41) 99999-1234' };
 
   assert.equal(context.linksForUnit(unit).some((link) => /whatsapp/i.test(`${link.title} ${link.icon}`)), false);
-  // O cardápio é o destaque da página (botão dourado).
+  // O cardápio é o destaque da página (botão verde).
   assert.deepEqual([...context.linksForUnit(unit).filter((link) => link.highlight).map((link) => link.title)], ['Cardápio La Bolaria']);
   context.renderWhatsAppFloat(unit);
   assert.equal(classes.has('hidden'), false);
   assert.equal(classes.has('flex'), true);
-  assert.match(button.href, /^https:\/\/wa\.me\/5541999991234\?text=/);
+  assert.match(button.href, /^https:\/\/api\.whatsapp\.com\/send\?phone=5541999991234&text=/);
+  assert.match(decodeURIComponent(button.href), /pedido\. 🧁$/, 'emoji fora do BMP chega inteiro');
   assert.match(decodeURIComponent(button.href), /Linktree da La Bolaria Hauer/);
   assert.equal(attributes['aria-label'], 'Fale com a La Bolaria Hauer pelo WhatsApp');
 
@@ -1258,4 +1259,12 @@ test('admin product search ignores accents, matches every word and filters by ca
   vm.runInContext(`adminState.productQuery = 'xyz'`, context);
   context.renderProductList();
   assert.match(elements['product-list'].innerHTML, /Nenhum produto encontrado/);
+});
+
+test('WhatsApp links with text use api.whatsapp.com, because the wa.me redirect breaks emojis', () => {
+  for (const file of ['../script/links.js', '../script/cardapio.js', '../script/admin/orders.js']) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /wa\.me\/[^`'"]*\?text=/, file);
+    assert.match(source, /api\.whatsapp\.com\/send\?phone=\$\{[^}]+\}&text=\$\{encodeURIComponent\(/, file);
+  }
 });

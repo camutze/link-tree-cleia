@@ -79,7 +79,7 @@ function renderOrders() {
     const message = order.status === 'approved' ? buildOrderApprovalMessage(order) : '';
     const receiptLink = adminState.receiptLinks[order.id];
     const whatsappUrl = order.customerPhone
-      ? `https://wa.me/${encodeURIComponent(order.customerPhone)}?text=${encodeURIComponent(message)}`
+      ? `https://api.whatsapp.com/send?phone=${encodeURIComponent(order.customerPhone)}&text=${encodeURIComponent(message)}`
       : '';
     const itemRows = order.items.map((item) => `
       <li class="flex justify-between gap-3 text-sm">

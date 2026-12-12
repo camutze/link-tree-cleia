@@ -337,7 +337,7 @@ function renderUnitDetails() {
 
   const contactLink = $('#contact-whatsapp');
   contactLink.href = number
-    ? `https://wa.me/${number}?text=${encodeURIComponent(`Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de tirar uma dúvida.`)}`
+    ? `https://api.whatsapp.com/send?phone=${number}&text=${encodeURIComponent(`Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de tirar uma dúvida.`)}`
     : '#';
   contactLink.setAttribute('aria-disabled', String(!number));
   contactLink.classList.toggle('pointer-events-none', !number);
@@ -539,7 +539,8 @@ function buildWhatsAppUrl(order) {
     '✅ *Vendedor, clique para aprovar:*',
     orderApprovalUrl(order.id),
   ].join('\n');
-  return `https://wa.me/${unit.whatsapp}?text=${encodeURIComponent(msg)}`;
+  // api.whatsapp.com direto: o redirecionamento do wa.me corrompe emojis fora do BMP (viram �).
+  return `https://api.whatsapp.com/send?phone=${unit.whatsapp}&text=${encodeURIComponent(msg)}`;
 }
 
 let lastFocus = null;

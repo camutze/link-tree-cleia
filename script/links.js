@@ -17,7 +17,7 @@ function formatPhone(number) {
 function whatsappOrderUrl(unit) {
   const whatsapp = (unit.whatsapp || '').replace(/\D/g, '');
   return whatsapp
-    ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Vim pelo Linktree da La Bolaria ${unit.nome} e gostaria de fazer um pedido. 🧁`)}`
+    ? `https://api.whatsapp.com/send?phone=${whatsapp}&text=${encodeURIComponent(`Olá! Vim pelo Linktree da La Bolaria ${unit.nome} e gostaria de fazer um pedido. 🧁`)}`
     : '';
 }
 
