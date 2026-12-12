@@ -509,30 +509,31 @@ function orderApprovalUrl(orderId) {
 
 function buildWhatsAppUrl(order) {
   const unit = unidadeAtiva();
-  const lines = order.items.map((item) =>
-    `• ${item.quantity}x ${item.name} — ${formatCurrency(item.unitPriceCents / 100)} cada`
-  );
+  const isDelivery = order.fulfillment === 'delivery';
   const msg = [
-    `Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de confirmar este pedido:`,
-    `Pedido: ${order.number || order.id.slice(0, 8)}`,
-    `Cliente: ${order.customerName}`,
-    ...(order.customerPhone ? [`WhatsApp para contato: ${formatPhone(order.customerPhone)}`] : []),
+    `🧁 *Novo pedido · La Bolaria ${unit.nome}*`,
+    `🧾 Pedido *${order.number || order.id.slice(0, 8)}*`,
     '',
-    ...lines,
+    `👤 *Cliente:* ${order.customerName}`,
+    ...(order.customerPhone ? [`📱 *WhatsApp:* ${formatPhone(order.customerPhone)}`] : []),
     '',
-    `Modalidade: ${order.fulfillment === 'delivery' ? 'Entrega' : 'Retirada na loja'}`,
-    ...(order.fulfillment === 'delivery'
+    '🛒 *Itens*',
+    ...order.items.map((item) =>
+      `• ${item.quantity}x ${item.name} — ${formatCurrency(item.unitPriceCents / 100)} cada`),
+    '',
+    `💰 *Subtotal:* ${formatCurrency(order.subtotalCents / 100)}`,
+    ...(isDelivery
       ? [
-        `Endereço: ${order.deliveryAddress}`,
-        'Frete: a combinar com a loja.',
-        '⚠️ A loja deve conferir manualmente a rota; acima de 7 km, confirme a possibilidade de entrega. O pedido não é recusado automaticamente.',
-        `Abrir rota no Google Maps: ${order.routeUrl}`,
+        '🛵 *Entrega*',
+        `📍 ${order.deliveryAddress}`,
+        '🚚 Frete: a combinar com a loja.',
+        `🗺️ Rota: ${order.routeUrl}`,
+        '⚠️ Loja: confira a rota; acima de 7 km, confirme se dá para entregar. O pedido não é recusado automaticamente.',
       ]
-      : []),
-    `Subtotal: ${formatCurrency(order.subtotalCents / 100)}`,
-    ...(order.notes ? ['', `Observações: ${order.notes}`] : []),
+      : ['🏪 *Retirada na loja*']),
+    ...(order.notes ? ['', `📝 *Observações:* ${order.notes}`] : []),
     '',
-    'Este pedido foi registrado como pendente. Por favor, confirme a disponibilidade e combine os próximos passos do pedido. 😊',
+    'Aguardo a confirmação do pedido. Obrigado! 😊',
     '',
     '──────────',
     '✅ *Vendedor, clique para aprovar:*',

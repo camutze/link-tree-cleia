@@ -312,6 +312,36 @@ export async function handleOrderReceipt(env, url, origin, orderId) {
 }
 
 /** Rotas administrativas de pedidos. Retorna null quando a rota não é deste módulo. */
+/** Linha de `orders` (com `unit_name`) no formato que o painel usa. */
+function orderForAdmin(order) {
+  let items;
+  try {
+    items = JSON.parse(order.items);
+  } catch (error) {
+    console.error('Invalid order items JSON', order.id, error);
+    throw new Error('Não foi possível ler os itens de um pedido.');
+  }
+  if (!Array.isArray(items)) throw new Error('Os itens de um pedido estão inválidos.');
+  return {
+    id: order.id,
+    unitId: order.unit_id,
+    unitName: order.unit_name,
+    customerName: order.customer_name,
+    customerPhone: order.customer_phone,
+    items,
+    notes: order.notes,
+    fulfillment: order.fulfillment,
+    deliveryAddress: order.delivery_address,
+    subtotalCents: order.subtotal_cents,
+    deliveryFeeCents: order.delivery_fee_cents ?? null,
+    status: order.status,
+    paymentStatus: order.payment_status,
+    createdAt: order.created_at,
+    number: formatOrderNumber(order.created_at),
+    statusUpdatedAt: order.status_updated_at,
+  };
+}
+
 export async function handleOrdersAdmin(request, env, url, origin, secret) {
   if (url.pathname === '/api/admin/orders' && request.method === 'GET') {
     const view = url.searchParams.get('view') || 'pending';
@@ -326,38 +356,35 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
            ORDER BY orders.created_at, orders.id LIMIT 100`
         : `SELECT orders.*, units.name AS unit_name
            FROM orders JOIN units ON units.id = orders.unit_id
-           WHERE orders.status IN ('approved', 'rejected', 'cancelled')
+           WHERE orders.status IN ('approved', 'rejected', 'cancelled') AND orders.closed_at IS NULL
            ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`,
     ).all();
     return responseJson({
-      orders: (result.results || []).map((order) => {
-        let items;
-        try {
-          items = JSON.parse(order.items);
-        } catch (error) {
-          console.error('Invalid order items JSON', order.id, error);
-          throw new Error('Não foi possível ler os itens de um pedido.');
-        }
-        if (!Array.isArray(items)) throw new Error('Os itens de um pedido estão inválidos.');
-        return {
-          id: order.id,
-          unitId: order.unit_id,
-          unitName: order.unit_name,
-          customerName: order.customer_name,
-          customerPhone: order.customer_phone,
-          items,
-          notes: order.notes,
-          fulfillment: order.fulfillment,
-          deliveryAddress: order.delivery_address,
-          subtotalCents: order.subtotal_cents,
-          deliveryFeeCents: order.delivery_fee_cents ?? null,
-          status: order.status,
-          paymentStatus: order.payment_status,
-          createdAt: order.created_at,
-          number: formatOrderNumber(order.created_at),
-          statusUpdatedAt: order.status_updated_at,
-        };
-      }),
+      orders: (result.results || []).map(orderForAdmin),
+    }, 200, origin);
+  }
+
+  // Fechar caixa: tira do histórico todos os pedidos já decididos e devolve-os para o CSV.
+  // Pendentes ficam; nada é apagado do banco.
+  if (url.pathname === '/api/admin/orders/close' && request.method === 'POST') {
+    const closedAt = Date.now();
+    await env.DB.prepare(
+      `UPDATE orders SET closed_at = ?
+       WHERE closed_at IS NULL AND status IN ('approved', 'rejected', 'cancelled')`,
+    ).bind(closedAt).run();
+    const [closed, pending] = await Promise.all([
+      env.DB.prepare(
+        `SELECT orders.*, units.name AS unit_name
+         FROM orders JOIN units ON units.id = orders.unit_id
+         WHERE orders.closed_at = ?
+         ORDER BY orders.created_at, orders.id`,
+      ).bind(closedAt).all(),
+      env.DB.prepare("SELECT COUNT(*) AS count FROM orders WHERE status = 'pending'").first(),
+    ]);
+    return responseJson({
+      closedAt,
+      orders: (closed.results || []).map(orderForAdmin),
+      pendingCount: pending?.count || 0,
     }, 200, origin);
   }
 

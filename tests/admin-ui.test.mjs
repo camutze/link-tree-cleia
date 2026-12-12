@@ -142,9 +142,11 @@ test('approval records the manually agreed delivery fee and prepares a customer 
     deliveryFeeCents: 875,
   };
   const message = context.buildOrderApprovalMessage(order);
-  assert.match(message, /Seu pedido 1212153045 da Loja foi aprovado/);
+  assert.match(message, /^Olá, Cliente! 🧁\n\n✅ Seu pedido \*1212153045\* da \*La Bolaria Loja\* foi \*aprovado\*!/);
+  assert.match(message, /• 2x Bolo — R\$\s*50,00/);
+  assert.match(message, /Obrigado pela preferência! 💚$/);
   assert.match(message, /Frete combinado: R\$\s*8,75/);
-  assert.match(message, /Total: R\$\s*58,75/);
+  assert.match(message, /💵 \*Total: R\$\s*58,75\*/);
   assert.match(message, /Endereço de entrega: Rua das Flores, 123/);
 
   vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
@@ -475,7 +477,10 @@ test('WhatsApp order message includes manual freight note and route without requ
   assert.match(message, /acima de 7 km/);
   assert.match(message, /Rua de destino, 123/);
   assert.ok(message.includes(routeUrl));
-  assert.doesNotMatch(message, /WhatsApp para contato|12 km|Distância pela rota/);
+  assert.doesNotMatch(message, /WhatsApp:|12 km|Distância pela rota/);
+  assert.match(message, /^🧁 \*Novo pedido · La Bolaria Loja\*\n🧾 Pedido \*12345678\*/);
+  assert.match(message, /🛒 \*Itens\*\n• 1x Bolo — R\$\s*15,00 cada/);
+  assert.match(message, /🛵 \*Entrega\*\n📍 Rua de destino, 123/);
   assert.ok(message.endsWith('✅ *Vendedor, clique para aprovar:*\nhttps://cleia.example/pages/admin?aprovar=12345678-abcd'));
 });
 
@@ -1079,4 +1084,85 @@ test('store deletion requires typing the exact store name and reloads stores on 
     throw new Error('Esta loja tem pedidos e não pode ser apagada.');
   };
   await assert.rejects(context.deleteUnit('store-1'), /Esta loja tem pedidos e não pode ser apagada\./);
+});
+
+test('closing the register downloads a Brazilian Excel CSV and refreshes the list', async () => {
+  const downloads = [];
+  const feedback = [];
+  const context = loadAdminScripts({
+    window: { confirm: () => true },
+    URL: { createObjectURL: (blob) => { downloads.push(blob); return 'blob:x'; }, revokeObjectURL() {} },
+    Blob: class { constructor(parts, options) { this.text = parts.join(''); this.type = options.type; } },
+    setTimeout: () => {},
+    document: {
+      addEventListener() {},
+      querySelector: () => null,
+      body: { appendChild() {} },
+      createElement: () => ({ click() { downloads.push(this.download); }, remove() {} }),
+    },
+  });
+  const orders = [{
+    id: 'a', number: '1212153045', status: 'approved', unitName: 'Hauer', customerName: '=HYPERLINK("x")',
+    customerPhone: '5541999991234', fulfillment: 'delivery', deliveryAddress: 'Rua "A", 1',
+    items: [{ quantity: 2, name: 'Bolo · Médio' }], subtotalCents: 9000, deliveryFeeCents: 875, notes: 'sem açúcar',
+    createdAt: Date.UTC(2026, 11, 12, 18, 30, 45),
+  }, {
+    id: 'b', number: '1212160000', status: 'rejected', unitName: 'Hauer', customerName: 'Bia', customerPhone: '',
+    fulfillment: 'pickup', items: [{ quantity: 1, name: 'Broa' }], subtotalCents: 1200, deliveryFeeCents: null, notes: '',
+    createdAt: Date.UTC(2026, 11, 12, 19),
+  }];
+  const requests = [];
+  context.adminRequest = async (path) => { requests.push(path); return { closedAt: Date.UTC(2026, 11, 12, 22, 5), orders, pendingCount: 1 }; };
+  context.refreshOrders = async () => { context.refreshed = true; };
+  context.showFeedback = (message) => feedback.push(message);
+  const button = { disabled: false };
+
+  await context.closeRegister(button);
+  assert.deepEqual(requests, ['/api/admin/orders/close']);
+  const [blob, filename] = downloads;
+  assert.equal(filename, 'fechamento-2026-12-12-1905.csv');
+  assert.equal(blob.type, 'text/csv;charset=utf-8');
+  const lines = blob.text.replace(/^﻿/, '').trim().split('\r\n');
+  assert.ok(blob.text.startsWith('﻿'), 'BOM para o Excel reconhecer UTF-8');
+  assert.match(lines[0], /^"Pedido";"Data";"Hora";"Loja";"Cliente"/);
+  assert.equal(lines[1], '"1212153045";"12/12/2026";"15:30";"Hauer";"\'=HYPERLINK(""x"")";"5541999991234";"Aprovado";"Entrega";"Rua ""A"", 1";"2x Bolo · Médio";"90,00";"8,75";"98,75";"sem açúcar"');
+  assert.match(lines[2], /"Retirada";"";"1x Broa";"12,00";"";"12,00";""$/);
+  assert.match(feedback.at(-1), /2 pedido\(s\) no CSV, 1 aprovado\(s\) somando R\$\s*98,75\. 1 pedido\(s\) pendente/);
+  assert.equal(context.refreshed, true);
+  assert.equal(button.disabled, false);
+
+  // Histórico vazio: não baixa nada.
+  downloads.length = 0;
+  context.adminRequest = async () => ({ closedAt: Date.now(), orders: [], pendingCount: 0 });
+  await context.closeRegister(button);
+  assert.equal(downloads.length, 0);
+  assert.match(feedback.at(-1), /Não havia pedidos no histórico/);
+});
+
+test('Linktree shows WhatsApp only as a floating button, hidden when the store has no number', () => {
+  const classes = new Set(['hidden']);
+  const attributes = {};
+  const button = {
+    href: '#',
+    classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); } },
+    setAttribute(name, value) { attributes[name] = value; },
+  };
+  const context = loadScript('../script/links.js', {
+    document: { addEventListener() {}, getElementById: (id) => (id === 'whatsapp-float' ? button : null) },
+  });
+  const unit = { id: 'store-1', nome: 'Hauer', whatsapp: '+55 (41) 99999-1234' };
+
+  assert.equal(context.linksForUnit(unit).some((link) => /whatsapp/i.test(`${link.title} ${link.icon}`)), false);
+  context.renderWhatsAppFloat(unit);
+  assert.equal(classes.has('hidden'), false);
+  assert.equal(classes.has('flex'), true);
+  assert.match(button.href, /^https:\/\/wa\.me\/5541999991234\?text=/);
+  assert.match(decodeURIComponent(button.href), /Linktree da La Bolaria Hauer/);
+  assert.equal(attributes['aria-label'], 'Fale com a La Bolaria Hauer pelo WhatsApp');
+
+  context.renderWhatsAppFloat({ ...unit, whatsapp: '' });
+  assert.equal(classes.has('hidden'), true);
+
+  const html = readFileSync(new URL('../linktree.html', import.meta.url), 'utf8');
+  assert.match(html, /<a id="whatsapp-float"[^>]*class="[^"]*fixed[^"]*hidden/);
 });

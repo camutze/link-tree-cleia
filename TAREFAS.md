@@ -20,7 +20,6 @@ Pedidos diretos da Cleia que ainda dependem de uma resposta dela.
 
 ### A confirmar com a Cleia antes de codar
 
-- [ ] **“Colocar o fechamento”.** Não está claro: pode ser (a) horário de funcionamento/fechamento da loja, mostrando “Fechado” no cardápio fora do horário, ou (b) fechamento do dia/caixa no painel (resumo dos pedidos aprovados do dia). Perguntar antes de implementar; se for (a), provavelmente precisa de migration (horários por loja).
 - [ ] **Botão de pedido agendado + Google Agenda.** É a etapa 2 abaixo (encomendas agendadas): no checkout, um botão “Agendar” com data/horário; na aprovação, criar evento no Google Agenda da conta vinculada. Começar pelas decisões da etapa 2.1.
 
 ## 1. Validação com a loja (P, quase sem código)
@@ -50,12 +49,13 @@ Depende da loja; não bloqueia as outras etapas.
 
 Conferido em produção, do mais recente para o mais antigo.
 
+- [x] **12/12/2026 — Fechar caixa, mensagens com emojis e WhatsApp flutuante (publicado; migration 0013).** O “fechamento” pedido pela Cleia era o fechamento de caixa: botão “Fechar caixa” no painel baixa um CSV com os pedidos do histórico e os tira da lista (`orders.closed_at`; nada é apagado, pendentes ficam). Mensagens do cliente e de aprovação reescritas com emojis. Linktree sem o botão “Faça seu pedido no WhatsApp”, com ícone flutuante do WhatsApp. PDF assinado “camutze solutions”.
 - [x] **12/12/2026 — Pedidos: número legível e PDF automático (publicado).** Número do pedido DDMMHHMMSS no horário de Brasília (`formatOrderNumber` em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs); calculado de `created_at`, sem migration; o UUID continua sendo a chave) no painel, na mensagem do cliente, no PDF e no nome do arquivo. Aprovar (botão ou link da mensagem) já gera o link do PDF e abre a mensagem no histórico; “Gerar PDF” não fecha mais a mensagem nem faz a página pular (`adminState.openOrderMessages`).
 - [x] **12/12/2026 — Manutenção do código (publicado).** `script/admin.js` dividido em `script/admin/` (core, catalog, units, orders, backup, main); migration 0012 removeu `products.art`, `products.ifood_url`, `categories.shape` e as tabelas `admin_credentials`/`admin_recovery_tokens`; backup versão 2 (importa a 1). Backup do D1 antes: `~/backups-la-bolaria/d1-antes-0012-2026-12-12.sql`.
 - [x] **12/12/2026 — Pedidos da loja, painel e cache (publicado).**
   - Cardápio: WhatsApp com máscara `(41) 99999-9999`; sacola rola inteira (Nome/WhatsApp não somem com Entrega); endereço numa caixa só; tamanho selecionado legível no hover.
   - Mensagem do pedido termina com “✅ *Vendedor, clique para aprovar:*” e o link.
-  - PDF térmico com logo em arte ASCII, WhatsApp formatado e “camutze dev” no fim.
+  - PDF térmico com logo em arte ASCII, WhatsApp formatado e crédito discreto no fim (hoje “camutze solutions”).
   - Painel: interruptor deslizante de disponibilidade; “Sair” volta para `/`; “Apagar loja” (recusa com 409 se a loja tiver pedidos).
   - Página inicial: as duas logos abrem `https://labolaria.com.br/`; `/` não redireciona mais para `/pages/stores`.
   - Cloudflare: estáticos fora do Worker; `/api/menu` 60 s no cache de borda e `no-cache` no navegador (a zona tem Browser Cache TTL de 4 h, que sobrescrevia `max-age=0`).

@@ -65,7 +65,10 @@
             <p class="mt-1 text-sm text-bolaria-forest/70">Aprovação, rejeição e cancelamento exigem uma ação manual. Mensagens de confirmação não são enviadas automaticamente.</p>
             <p class="mt-1 text-xs text-bolaria-forest/60">Até 100 pedidos por lista, separados por dia e ordenados pelo horário do pedido.</p>
           </div>
-          <button id="refresh-orders" type="button" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Atualizar pedidos</button>
+          <div class="flex flex-wrap gap-2">
+            <button id="refresh-orders" type="button" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Atualizar pedidos</button>
+            <button id="close-register" type="button" class="rounded-full bg-bolaria-gold px-4 py-2 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Fechar caixa</button>
+          </div>
         </div>
         <div id="order-filters" class="mt-4 flex flex-wrap gap-2" aria-label="Filtrar pedidos">
           <button type="button" data-order-view="pending" aria-pressed="true" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white">Pendentes</button>
@@ -212,8 +215,8 @@
   <script src="../script/admin/core.js?v=2"></script>
   <script src="../script/admin/catalog.js?v=1"></script>
   <script src="../script/admin/units.js?v=1"></script>
-  <script src="../script/admin/orders.js?v=2"></script>
+  <script src="../script/admin/orders.js?v=3"></script>
   <script src="../script/admin/backup.js?v=1"></script>
-  <script src="../script/admin/main.js?v=2"></script>
+  <script src="../script/admin/main.js?v=3"></script>
 </body>
 </html>

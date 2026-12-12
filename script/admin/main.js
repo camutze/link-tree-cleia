@@ -139,6 +139,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!button) return;
     refreshOrders(button.dataset.orderView).catch((error) => showFeedback(error.message, true));
   });
+  admin$('#close-register').addEventListener('click', (event) => {
+    closeRegister(event.currentTarget).catch((error) => showFeedback(error.message, true));
+  });
   admin$('#order-sort').value = adminState.orderSort;
   admin$('#order-sort').addEventListener('change', (event) => {
     adminState.orderSort = event.target.value === 'newest' ? 'newest' : 'oldest';

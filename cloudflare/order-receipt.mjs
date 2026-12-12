@@ -48,7 +48,7 @@ export const RECEIPT_LOGO = [
   '| _ \\| (_) || |__  / _ \\ |   / | |  / _ \\',
   '|___/ \\___/ |____|/_/ \\_\\|_|_\\|___|/_/ \\_\\',
 ];
-const RECEIPT_FOOTER = 'camutze dev';
+const RECEIPT_FOOTER = 'camutze solutions';
 
 function receiptTextWidth(text, fontSize) {
   let units = 0;

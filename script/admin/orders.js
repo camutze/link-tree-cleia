@@ -14,29 +14,32 @@ function orderNumberLabel(order) {
 }
 
 function buildOrderApprovalMessage(order) {
+  const isDelivery = order.fulfillment === 'delivery';
+  const hasFee = isDelivery && order.deliveryFeeCents != null;
   const lines = [
-    `Olá, ${order.customerName}!`,
-    `Seu pedido ${orderNumberLabel(order)} da ${order.unitName} foi aprovado.`,
+    `Olá, ${order.customerName}! 🧁`,
     '',
-    'Resumo do pedido:',
-    ...order.items.map((item) => `${item.quantity} x ${item.name} — ${formatAdminCurrency(item.lineTotalCents)}`),
-    `Subtotal: ${formatAdminCurrency(order.subtotalCents)}`,
+    `✅ Seu pedido *${orderNumberLabel(order)}* da *La Bolaria ${order.unitName}* foi *aprovado*!`,
+    '',
+    '🛒 *Resumo do pedido*',
+    ...order.items.map((item) => `• ${item.quantity}x ${item.name} — ${formatAdminCurrency(item.lineTotalCents)}`),
+    '',
+    `💰 Subtotal: ${formatAdminCurrency(order.subtotalCents)}`,
   ];
-  if (order.fulfillment === 'delivery') {
-    lines.push(order.deliveryFeeCents == null
-      ? 'Frete: a combinar com a loja.'
-      : `Frete combinado: ${formatAdminCurrency(order.deliveryFeeCents)}`);
-    if (order.deliveryFeeCents != null) {
-      lines.push(`Total: ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}`);
-    }
-    lines.push(`Endereço de entrega: ${order.deliveryAddress}`);
+  if (isDelivery) {
+    lines.push(hasFee
+      ? `🚚 Frete combinado: ${formatAdminCurrency(order.deliveryFeeCents)}`
+      : '🚚 Frete: a combinar com a loja.');
+    if (hasFee) lines.push(`💵 *Total: ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}*`);
+    lines.push('', `📍 Endereço de entrega: ${order.deliveryAddress}`);
   } else {
-    lines.push('Retirada na loja.');
+    lines.push('', '🏪 Retirada na loja.');
   }
   const receiptLink = adminState.receiptLinks[order.id];
   if (receiptLink) {
-    lines.push('', `PDF do pedido (link válido até ${new Date(receiptLink.expiresAt).toLocaleString('pt-BR')}):`, receiptLink.url);
+    lines.push('', `📄 PDF do pedido (link válido até ${new Date(receiptLink.expiresAt).toLocaleString('pt-BR')}):`, receiptLink.url);
   }
+  lines.push('', 'Obrigado pela preferência! 💚');
   return lines.join('\n');
 }
 
@@ -327,6 +330,92 @@ async function generateOrderReceiptLink(button) {
     renderOrders();
     document.querySelector?.(`[data-order-receipt][data-order-id="${orderId}"]`)?.focus({ preventScroll: true });
     showFeedback('Link do PDF gerado. Ele expira em 7 dias e foi incluído na mensagem de aprovação.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ---------- Fechamento de caixa ---------- */
+
+const BRASILIA_DATE_TIME = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+function brasiliaParts(timestamp) {
+  return Object.fromEntries(BRASILIA_DATE_TIME.formatToParts(new Date(timestamp)).map((part) => [part.type, part.value]));
+}
+
+/** Campo de CSV entre aspas; valores que começam com = + - @ viram texto para a planilha não executá-los. */
+function csvField(value) {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function csvMoney(cents) {
+  return cents == null ? '' : (cents / 100).toFixed(2).replace('.', ',');
+}
+
+/** CSV no padrão do Excel brasileiro: separador `;`, vírgula decimal, BOM UTF-8 e CRLF. */
+function ordersToCsv(orders) {
+  const header = ['Pedido', 'Data', 'Hora', 'Loja', 'Cliente', 'WhatsApp', 'Situação', 'Modalidade', 'Endereço',
+    'Itens', 'Subtotal (R$)', 'Frete (R$)', 'Total (R$)', 'Observações'];
+  const rows = orders.map((order) => {
+    const when = brasiliaParts(order.createdAt);
+    const fee = order.fulfillment === 'delivery' ? order.deliveryFeeCents ?? null : null;
+    return [
+      orderNumberLabel(order),
+      `${when.day}/${when.month}/${when.year}`,
+      `${when.hour}:${when.minute}`,
+      order.unitName,
+      order.customerName,
+      order.customerPhone || '',
+      orderStatusLabel(order.status),
+      order.fulfillment === 'delivery' ? 'Entrega' : 'Retirada',
+      order.fulfillment === 'delivery' ? order.deliveryAddress : '',
+      order.items.map((item) => `${item.quantity}x ${item.name}`).join(' | '),
+      csvMoney(order.subtotalCents),
+      csvMoney(fee),
+      csvMoney(order.subtotalCents + (fee || 0)),
+      order.notes || '',
+    ];
+  });
+  return `\uFEFF${[header, ...rows].map((row) => row.map(csvField).join(';')).join('\r\n')}\r\n`;
+}
+
+function downloadTextFile(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Baixa o CSV dos pedidos decididos e os tira do histórico (continuam no banco e no backup). */
+async function closeRegister(button) {
+  if (!window.confirm('Fechar o caixa?\n\nVai baixar um CSV com os pedidos do histórico (aprovados, rejeitados e cancelados) e limpar o histórico do painel. Pedidos pendentes continuam na lista. Os dados não são apagados: continuam no backup.')) return;
+  button.disabled = true;
+  try {
+    const result = await adminRequest('/api/admin/orders/close', { method: 'POST', body: JSON.stringify({}) });
+    if (!Array.isArray(result.orders)) throw new Error('O servidor retornou um fechamento inválido.');
+    const pendingNote = result.pendingCount ? ` ${result.pendingCount} pedido(s) pendente(s) continuam na lista.` : '';
+    if (!result.orders.length) {
+      showFeedback(`Não havia pedidos no histórico para fechar.${pendingNote}`);
+      return;
+    }
+    const when = brasiliaParts(result.closedAt);
+    downloadTextFile(
+      `fechamento-${when.year}-${when.month}-${when.day}-${when.hour}${when.minute}.csv`,
+      ordersToCsv(result.orders),
+      'text/csv;charset=utf-8',
+    );
+    const approved = result.orders.filter((order) => order.status === 'approved');
+    const approvedTotal = approved.reduce((sum, order) => sum + order.subtotalCents + (order.deliveryFeeCents || 0), 0);
+    showFeedback(`Caixa fechado: ${result.orders.length} pedido(s) no CSV, ${approved.length} aprovado(s) somando ${formatAdminCurrency(approvedTotal)}.${pendingNote}`);
+    await refreshOrders();
   } finally {
     button.disabled = false;
   }

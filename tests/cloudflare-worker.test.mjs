@@ -45,11 +45,22 @@ class MockDatabase {
           return { results: database.products.filter((product) => values.includes(product.id)) };
         }
         if (query.includes('FROM products')) return { results: database.products };
+        if (query.includes('FROM orders') && query.includes('WHERE orders.closed_at = ?')) {
+          return {
+            results: database.orders
+              .filter((order) => order.closed_at === values[0])
+              .sort((left, right) => left.created_at - right.created_at)
+              .map((order) => ({
+                ...order,
+                unit_name: database.units.find((unit) => unit.id === order.unit_id)?.name || '',
+              })),
+          };
+        }
         if (query.includes('FROM orders') && query.includes('JOIN units')) {
           const history = query.includes("orders.status IN ('approved'");
           return {
             results: database.orders
-              .filter((order) => history ? order.status !== 'pending' : order.status === 'pending')
+              .filter((order) => history ? order.status !== 'pending' && !order.closed_at : order.status === 'pending')
               .sort((left, right) => right.created_at - left.created_at || right.id.localeCompare(left.id))
               .slice(0, 100)
               .map((order) => ({
@@ -68,6 +79,9 @@ class MockDatabase {
         }
         if (query.includes('FROM units WHERE id = ?')) {
           return database.units.find((unit) => unit.id === values[0]) || null;
+        }
+        if (query.includes("FROM orders WHERE status = 'pending'")) {
+          return { count: database.orders.filter((order) => order.status === 'pending').length };
         }
         if (query.includes('FROM orders JOIN units') && query.includes('WHERE orders.id = ?')) {
           const order = database.orders.find((item) => item.id === values[0]);
@@ -149,6 +163,16 @@ class MockDatabase {
             status_updated_at: values[10],
           });
           return { meta: { changes: 1 } };
+        }
+        if (query.startsWith('UPDATE orders SET closed_at = ?')) {
+          let changes = 0;
+          for (const order of database.orders) {
+            if (!order.closed_at && order.status !== 'pending') {
+              order.closed_at = values[0];
+              changes += 1;
+            }
+          }
+          return { meta: { changes } };
         }
         if (query.startsWith('UPDATE orders SET status =')) {
           const isApproval = query.includes("status = 'approved'");
@@ -664,6 +688,41 @@ test('admin orders list is authenticated and separates pending orders from histo
   assert.equal(history.status, 200);
   assert.deepEqual((await history.json()).orders.map((order) => order.status), ['approved']);
   assert.equal((await requestOrders('invalid')).status, 400);
+});
+
+test('closing the register returns decided orders for the CSV and removes them from history only', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja' });
+  env.DB.orders.push(
+    makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', createdAt: 100 }),
+    makeOrderRecord({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', status: 'approved', createdAt: 200 }),
+    makeOrderRecord({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', status: 'rejected', createdAt: 300 }),
+  );
+  const closeRequest = (headers) => worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders/close', {
+    method: 'POST',
+    headers,
+  }), env);
+  assert.equal((await closeRequest({ Origin: origin })).status, 401);
+
+  const token = await login(env);
+  const headers = { Origin: origin, Authorization: `Bearer ${token}` };
+  const closed = await closeRequest(headers);
+  assert.equal(closed.status, 200);
+  const body = await closed.json();
+  assert.deepEqual(body.orders.map((order) => order.status), ['approved', 'rejected']);
+  assert.match(body.orders[0].number, /^\d{10}$/);
+  assert.equal(body.pendingCount, 1);
+  assert.ok(Number.isSafeInteger(body.closedAt));
+
+  // Nada é apagado: os pedidos continuam no banco, só saem do histórico; o pendente fica.
+  assert.equal(env.DB.orders.length, 3);
+  const history = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=history', { headers }), env);
+  assert.deepEqual((await history.json()).orders, []);
+  const pending = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=pending', { headers }), env);
+  assert.equal((await pending.json()).orders.length, 1);
+
+  // Fechar de novo sem pedidos novos devolve lista vazia.
+  assert.deepEqual((await (await closeRequest(headers)).json()).orders, []);
 });
 
 test('admin approval requires a human-specified delivery fee and stores the approved amount', async () => {
@@ -1580,7 +1639,7 @@ test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet
   const logoLine = RECEIPT_LOGO.at(-1);
   const logoAt = pdf.indexOf(`/F3 7 Tf`);
   assert.ok(logoAt > 0 && pdf.includes(hex(logoLine)));
-  assert.ok(pdf.indexOf(hex('camutze dev')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
+  assert.ok(pdf.indexOf(hex('camutze solutions')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
   assert.ok(pdf.includes(hex('WhatsApp: +55 (41) 99999-1234')));
   // 12:00 UTC = 09:00 em Brasília.
   assert.ok(pdf.includes(hex('PEDIDO 1212090000')), 'order number in DDMMHHMMSS');

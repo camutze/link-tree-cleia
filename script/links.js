@@ -13,17 +13,29 @@ function formatPhone(number) {
   return number;
 }
 
-function linksForUnit(unit) {
+// O WhatsApp da loja fica no botão flutuante (#whatsapp-float), não na lista de links.
+function whatsappOrderUrl(unit) {
   const whatsapp = (unit.whatsapp || '').replace(/\D/g, '');
+  return whatsapp
+    ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Vim pelo Linktree da La Bolaria ${unit.nome} e gostaria de fazer um pedido. 🧁`)}`
+    : '';
+}
+
+function renderWhatsAppFloat(unit) {
+  const button = document.getElementById('whatsapp-float');
+  if (!button) return;
+  const url = whatsappOrderUrl(unit);
+  button.classList.toggle('hidden', !url);
+  button.classList.toggle('flex', Boolean(url));
+  if (url) {
+    button.href = url;
+    button.setAttribute('aria-label', `Fale com a La Bolaria ${unit.nome} pelo WhatsApp`);
+  }
+}
+
+function linksForUnit(unit) {
   const instagramName = unit.instagramUrl ? new URL(unit.instagramUrl).pathname.split('/').filter(Boolean)[0] : '';
   return [
-    {
-      title: 'Faça seu pedido no WhatsApp',
-      subtitle: whatsapp ? formatPhone(whatsapp) : '',
-      url: whatsapp ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Vim pelo Linktree da La Bolaria ${unit.nome} e gostaria de fazer um pedido.`)}` : '',
-      icon: 'whatsapp',
-      highlight: true,
-    },
     {
       title: 'Cardápio La Bolaria',
       subtitle: 'Nossos bolos mineiros · monte seu pedido',
@@ -244,6 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-unit-name]').forEach((element) => { element.textContent = displayName; });
     document.title = unitSlug ? `La Bolaria ${unit.nome} · Curitiba` : 'La Bolaria · Curitiba';
     renderLinks(linksForUnit(unit));
+    renderWhatsAppFloat(unit);
   };
   renderUnit();
   const loadUnit = async () => {
