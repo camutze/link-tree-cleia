@@ -11,6 +11,13 @@ import {
   responseJson,
 } from './http.mjs';
 import { createOrderReceiptPdf, formatOrderNumber } from './order-receipt.mjs';
+import {
+  addDays,
+  availableDays,
+  brasiliaToday,
+  normalizeScheduleConfig,
+  requiredLeadHours,
+} from './schedule.mjs';
 
 const ORDER_REQUEST_WINDOW_SECONDS = 15 * 60;
 
@@ -189,6 +196,49 @@ function createDirectionsUrl(originAddress, destinationAddress) {
   directions.searchParams.set('destination', destinationAddress);
   directions.searchParams.set('travelmode', 'driving');
   return directions.toString();
+}
+
+/** Pedidos pendentes e aprovados por `${data}|${faixa}` de uma loja, entre duas datas. */
+async function scheduledOrderCounts(env, unitId, fromDate, toDate) {
+  const result = await env.DB.prepare(
+    `SELECT scheduled_date, scheduled_slot, COUNT(*) AS n FROM orders
+     WHERE unit_id = ? AND status IN ('pending', 'approved') AND scheduled_date BETWEEN ? AND ?
+     GROUP BY scheduled_date, scheduled_slot`,
+  ).bind(unitId, fromDate, toDate).all();
+  const counts = new Map();
+  for (const row of result.results || []) counts.set(`${row.scheduled_date}|${row.scheduled_slot}`, Number(row.n) || 0);
+  return counts;
+}
+
+/**
+ * Agenda pública da loja: dias e faixas com vagas. `?itens=id1,id2` aplica a antecedência dos
+ * produtos sob encomenda da sacola. Sem cache: a vaga final é garantida no INSERT do pedido.
+ */
+export async function handleUnitAgenda(env, url, origin, unitId) {
+  const unit = await env.DB.prepare('SELECT id, schedule_config FROM units WHERE id = ?').bind(unitId).first();
+  if (!unit) return responseJson({ error: 'Loja não encontrada.' }, 404, origin, NO_STORE);
+  const config = normalizeScheduleConfig(unit.schedule_config);
+  if (!config.enabled) return responseJson({ days: [] }, 200, origin, NO_STORE);
+
+  const itemIds = [...new Set((url.searchParams.get('itens') || '').split(',').map((id) => id.trim()).filter(Boolean))];
+  if (itemIds.length > MAX_ORDER_ITEMS || itemIds.some((id) => !/^[a-z0-9-]{1,100}$/i.test(id))) {
+    return responseJson({ error: 'Lista de produtos inválida.' }, 400, origin, NO_STORE);
+  }
+  let leadTimes = [];
+  if (itemIds.length) {
+    const products = await env.DB.prepare(
+      `SELECT id, made_to_order, lead_time_hours FROM products WHERE id IN (${itemIds.map(() => '?').join(', ')})`,
+    ).bind(...itemIds).all();
+    leadTimes = (products.results || [])
+      .filter((product) => product.made_to_order === 1)
+      .map((product) => product.lead_time_hours ?? null);
+  }
+
+  const now = Date.now();
+  const today = brasiliaToday(now).date;
+  const counts = await scheduledOrderCounts(env, unit.id, today, addDays(today, config.maxDaysAhead));
+  const days = availableDays(config, { now, leadHours: requiredLeadHours(config, leadTimes), counts });
+  return responseJson({ days }, 200, origin, NO_STORE);
 }
 
 export async function handleCreateOrder(request, env, origin, url) {

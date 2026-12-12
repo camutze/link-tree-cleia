@@ -10,7 +10,7 @@ import {
 import { handleBackupAdmin } from './backup.mjs';
 import { handleCatalogAdmin, imageResponse, menuResponse } from './catalog.mjs';
 import { addCorsHeaders, allowedOrigin, responseJson } from './http.mjs';
-import { handleCreateOrder, handleOrderReceipt, handleOrdersAdmin } from './orders.mjs';
+import { handleCreateOrder, handleOrderReceipt, handleOrdersAdmin, handleUnitAgenda } from './orders.mjs';
 import { handleUnitsAdmin, RESERVED_UNIT_SLUGS } from './units.mjs';
 
 /** Rotas administrativas: exigem sessão válida da conta Google vinculada. */
@@ -56,6 +56,10 @@ export default {
 
       if (url.pathname === '/api/orders' && request.method === 'POST') {
         return await handleCreateOrder(request, env, origin, url);
+      }
+      const unitAgendaMatch = url.pathname.match(/^\/api\/units\/([a-z0-9-]+)\/agenda$/i);
+      if (unitAgendaMatch && request.method === 'GET') {
+        return await handleUnitAgenda(env, url, origin, unitAgendaMatch[1]);
       }
       const orderReceiptMatch = url.pathname.match(/^\/api\/order-receipts\/([a-f0-9-]{36})\.pdf$/i);
       if (orderReceiptMatch && request.method === 'GET') {

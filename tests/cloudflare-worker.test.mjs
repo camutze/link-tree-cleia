@@ -33,6 +33,22 @@ class MockDatabase {
         return values;
       },
       async all() {
+        if (query.includes('GROUP BY scheduled_date, scheduled_slot')) {
+          const [unitId, fromDate, toDate] = values;
+          const counts = new Map();
+          for (const order of database.orders) {
+            if (order.unit_id !== unitId || !['pending', 'approved'].includes(order.status)
+              || !order.scheduled_date || order.scheduled_date < fromDate || order.scheduled_date > toDate) continue;
+            const key = `${order.scheduled_date}|${order.scheduled_slot}`;
+            counts.set(key, (counts.get(key) || 0) + 1);
+          }
+          return {
+            results: [...counts].map(([key, n]) => {
+              const [scheduled_date, scheduled_slot] = key.split('|');
+              return { scheduled_date, scheduled_slot, n };
+            }),
+          };
+        }
         if (query.includes('FROM units')) return { results: database.units };
         if (query.includes('FROM categories')) return { results: database.categories };
         if (query.includes('FROM product_variants')) {
@@ -1976,4 +1992,43 @@ test('T06: an order with a made-to-order item must be scheduled', async () => {
   assert.equal(refused.status, 400);
   assert.equal((await refused.json()).error, 'Este pedido tem item sob encomenda: escolha uma data.');
   assert.equal(env.DB.orders.length, 1);
+});
+
+test('T07: public agenda lists days with remaining slots and applies made-to-order lead time', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  env.DB.units.push(
+    { id: 'store-1', name: 'Loja', whatsapp: '5541999991234', schedule_config: SCHEDULE_ON },
+    { id: 'store-off', name: 'Desligada', whatsapp: '5541999991234' },
+  );
+  env.DB.products.push(
+    { id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 },
+    { id: 'cake-2', name: 'Decorado', price_cents: 12000, available: 1, made_to_order: 1, lead_time_hours: 72 },
+  );
+  const today = brasiliaToday().date;
+  const in5 = addDays(today, 5);
+  env.DB.orders.push(
+    { id: 'o1', unit_id: 'store-1', status: 'pending', scheduled_date: in5, scheduled_slot: '09-12' },
+    { id: 'o2', unit_id: 'store-1', status: 'approved', scheduled_date: in5, scheduled_slot: '15-18' },
+    { id: 'o3', unit_id: 'store-1', status: 'rejected', scheduled_date: in5, scheduled_slot: '09-12' },
+    { id: 'o4', unit_id: 'store-off', status: 'pending', scheduled_date: in5, scheduled_slot: '09-12' },
+  );
+  const get = (path) => worker.fetch(new Request(`https://api.example.workers.dev${path}`, { headers: { Origin: origin } }), env);
+
+  const response = await get('/api/units/store-1/agenda');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Cache-Control'), /no-store/);
+  const { days } = await response.json();
+  const day5 = days.find((day) => day.date === in5);
+  assert.deepEqual(day5.slots.map((slot) => [slot.id, slot.vagas]), [['09-12', 1], ['15-18', 4]]);
+  assert.equal(days.at(-1).date, addDays(today, 30));
+
+  // Item sob encomenda com 72 h: nenhum dia antes de hoje + 3.
+  const withItem = await (await get('/api/units/store-1/agenda?itens=cake-1,cake-2')).json();
+  assert.ok(withItem.days[0].date >= addDays(today, 3));
+  assert.ok(withItem.days.length < days.length);
+
+  assert.deepEqual(await (await get('/api/units/store-off/agenda')).json(), { days: [] });
+  assert.equal((await get('/api/units/nao-existe/agenda')).status, 404);
+  assert.equal((await get('/api/units/store-1/agenda?itens=a%20b')).status, 400);
 });
