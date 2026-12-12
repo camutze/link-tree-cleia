@@ -15,7 +15,10 @@ Tamanho: **P** = horas, **M** = um dia, **G** = vários dias.
   - o CSV vai incluir também os 8 pedidos fechados antes da mudança;
   - conferir se o CSV abre certo no Excel;
   - conferir se o banco ficou só com os pendentes.
-- [ ] Cadastrar foto nos produtos (115 de 116 estão sem foto) e revisar os ícones e as cores das categorias, que são o visual de quem não tem foto.
+- [ ] Fotos que faltam (16 de 116 produtos). Em 12/12/2026 subiram 99 fotos do banco de imagens do Sults (Marketing → material 58), escolhidas uma por produto, reduzidas a 1200 px e sem os dados de GPS dos originais. Ficaram sem foto:
+  - as 12 "Coberturas no Bolo": o Sults só tem as coberturas no potinho, usadas nas "Coberturas no Pote";
+  - Bolo de Café (sem cobertura), Granulé e Nutella: sem pasta no Sults;
+  - Piscininha Coração Red Velvet: a pasta tem só vídeos no começo.
 
 ## 2. Sincronização automática com o Google Agenda (opcional, M)
 
@@ -65,6 +68,7 @@ Ideia da loja: uma aba **Motoboys** para cadastrar nome e WhatsApp de cada motob
 Detalhes no `git log`.
 
 - **12/12/2026**
+  - **Fotos do cardápio:** 99 produtos com foto do Sults (backup antes em `~/backups-la-bolaria/d1-antes-fotos-sults-2026-12-12.sql`).
   - **Pedidos agendados (encomendas), migration 0014:**
     - "Para quando?" no cardápio, com dias e faixas com vaga e "esgotado";
     - produto sob encomenda e agenda de cada loja no painel;
