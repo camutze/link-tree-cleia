@@ -3,14 +3,60 @@ function categoryName(id) {
   return adminState.categories.find((category) => category.id === id)?.nome || 'Categoria removida';
 }
 
+/** Texto sem acentos e em minúsculas, para a busca não depender de "médio" x "medio". */
+function normalizeSearchText(value) {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/** Produtos que contêm todas as palavras pesquisadas (nome, descrição, etiquetas, categoria, tamanhos). */
+function filterProducts(products, query, categoryId) {
+  const words = normalizeSearchText(query).split(/\s+/).filter(Boolean);
+  return products.filter((product) => {
+    if (categoryId && product.categoria !== categoryId) return false;
+    if (!words.length) return true;
+    const haystack = normalizeSearchText([
+      product.nome,
+      product.descricao,
+      ...(product.tags || []),
+      categoryName(product.categoria),
+      ...(product.tamanhos || []).map((size) => size.nome),
+    ].join(' '));
+    return words.every((word) => haystack.includes(word));
+  });
+}
+
+function renderProductCategoryFilter() {
+  const select = admin$('#product-category-filter');
+  if (!select) return;
+  if (!adminState.categories.some((category) => category.id === adminState.productCategoryFilter)) {
+    adminState.productCategoryFilter = '';
+  }
+  select.innerHTML = `<option value="">Todas as categorias</option>${adminState.categories.map((category) =>
+    `<option value="${escapeAdminHtml(category.id)}">${escapeAdminHtml(category.nome)}</option>`).join('')}`;
+  select.value = adminState.productCategoryFilter;
+}
+
 function renderProductList() {
   const list = admin$('#product-list');
+  const count = admin$('#product-search-count');
   if (!adminState.products.length) {
     list.innerHTML = '<p class="py-6 text-center text-sm text-bolaria-forest/60">Nenhum produto cadastrado.</p>';
+    if (count) count.textContent = '';
     return;
   }
-  list.innerHTML = adminState.products.map((product) => `
-    <article data-product-row="${escapeAdminHtml(product.id)}" class="flex items-center gap-3 py-3">
+  const products = filterProducts(adminState.products, adminState.productQuery, adminState.productCategoryFilter);
+  const filtering = Boolean(adminState.productQuery.trim() || adminState.productCategoryFilter);
+  if (count) {
+    count.textContent = filtering
+      ? `${products.length} de ${adminState.products.length} produtos${products.length === 1 ? ' · Enter abre a edição' : ''}`
+      : `${adminState.products.length} produtos`;
+  }
+  if (!products.length) {
+    list.innerHTML = '<p class="py-6 text-center text-sm text-bolaria-forest/60">Nenhum produto encontrado. Tente outra palavra ou limpe o filtro.</p>';
+    return;
+  }
+  list.innerHTML = products.map((product) => `
+    <article data-product-row="${escapeAdminHtml(product.id)}" class="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap">
       <div class="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-bolaria-sageLight">
         ${product.imagem ? `<img src="${escapeAdminHtml(product.imagem)}" alt="" class="h-full w-full object-cover" loading="lazy" />` : ''}
       </div>
@@ -129,6 +175,7 @@ function applyMenu(menu) {
   adminState.units = menu.units || [];
   renderCategoryOptions();
   renderCategoryList();
+  renderProductCategoryFilter();
   renderProductList();
   renderUnitList();
   admin$('#empty-catalog').classList.toggle('hidden', adminState.products.length > 0);

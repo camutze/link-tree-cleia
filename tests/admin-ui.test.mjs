@@ -1168,3 +1168,44 @@ test('Linktree shows WhatsApp only as a floating button, hidden when the store h
   const html = readFileSync(new URL('../linktree.html', import.meta.url), 'utf8');
   assert.match(html, /<a id="whatsapp-float"[^>]*class="[^"]*fixed[^"]*hidden/);
 });
+
+test('admin product search ignores accents, matches every word and filters by category', () => {
+  const elements = {
+    'product-list': { innerHTML: '' },
+    'product-search-count': { textContent: '' },
+  };
+  const context = loadAdminScripts({
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => elements[selector.slice(1)] || null,
+      createElement: () => ({ set textContent(value) { this.innerHTML = String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;'); } }),
+    },
+  });
+  vm.runInContext(`
+    adminState.categories = [{ id: 'bolos', nome: 'Nossos Bolos' }, { id: 'broas', nome: 'Broas' }];
+    adminState.products = [
+      { id: 'p1', nome: 'Bolo de Cenoura', categoria: 'bolos', descricao: 'Com cobertura', tags: ['chocolate'], tamanhos: [{ nome: 'Médio' }], disponivel: true, preco: 45 },
+      { id: 'p2', nome: 'Bolo de Fubá', categoria: 'bolos', descricao: '', tags: [], tamanhos: [{ nome: 'Grande' }], disponivel: true, preco: 40 },
+      { id: 'p3', nome: 'Broa de Milho', categoria: 'broas', descricao: '', tags: [], tamanhos: [], disponivel: false, preco: 8 },
+    ];
+  `, context);
+  const ids = (query, category = '') => [...context.filterProducts(vm.runInContext('adminState.products', context), query, category)].map((product) => product.id);
+
+  assert.deepEqual(ids(''), ['p1', 'p2', 'p3']);
+  assert.deepEqual(ids('fuba'), ['p2'], 'sem acento encontra "Fubá"');
+  assert.deepEqual(ids('CENOURA medio'), ['p1'], 'todas as palavras, inclusive o tamanho');
+  assert.deepEqual(ids('chocolate'), ['p1'], 'etiquetas');
+  assert.deepEqual(ids('broas'), ['p3'], 'nome da categoria');
+  assert.deepEqual(ids('bolo', 'broas'), []);
+  assert.deepEqual(ids('', 'bolos'), ['p1', 'p2']);
+
+  vm.runInContext(`adminState.productQuery = 'fuba'`, context);
+  context.renderProductList();
+  assert.match(elements['product-list'].innerHTML, /Bolo de Fubá/);
+  assert.doesNotMatch(elements['product-list'].innerHTML, /Cenoura/);
+  assert.equal(elements['product-search-count'].textContent, '1 de 3 produtos · Enter abre a edição');
+
+  vm.runInContext(`adminState.productQuery = 'xyz'`, context);
+  context.renderProductList();
+  assert.match(elements['product-list'].innerHTML, /Nenhum produto encontrado/);
+});

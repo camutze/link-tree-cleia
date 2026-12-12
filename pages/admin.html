@@ -134,7 +134,17 @@
             <h2 class="font-serif text-2xl font-semibold">Produtos</h2>
             <button id="new-product" type="button" class="rounded-full bg-bolaria-gold px-4 py-2 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Adicionar produto</button>
           </div>
-          <div id="product-list" class="mt-4 divide-y divide-bolaria-sage/15"></div>
+          <div class="mt-4 flex flex-col gap-2 sm:flex-row" role="search">
+            <label for="product-search" class="sr-only">Pesquisar produtos</label>
+            <input id="product-search" type="search" autocomplete="off" placeholder="Pesquisar produto… ex.: cenoura, broa, médio"
+              class="w-full flex-1 rounded-full border border-bolaria-sage/40 bg-bolaria-cream px-4 py-2.5 text-sm placeholder:text-bolaria-forest/40 focus:border-bolaria-sage focus:outline-none focus:ring-4 focus:ring-bolaria-sage/25" />
+            <label for="product-category-filter" class="sr-only">Filtrar por categoria</label>
+            <select id="product-category-filter" class="rounded-full border border-bolaria-sage/40 bg-white px-3 py-2.5 text-sm">
+              <option value="">Todas as categorias</option>
+            </select>
+          </div>
+          <p id="product-search-count" class="mt-2 text-xs text-bolaria-forest/60" aria-live="polite"></p>
+          <div id="product-list" class="mt-2 divide-y divide-bolaria-sage/15"></div>
         </section>
 
         <div class="space-y-6">
@@ -212,11 +222,11 @@
   </main>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/admin/core.js?v=3"></script>
-  <script src="../script/admin/catalog.js?v=1"></script>
+  <script src="../script/admin/core.js?v=4"></script>
+  <script src="../script/admin/catalog.js?v=3"></script>
   <script src="../script/admin/units.js?v=2"></script>
   <script src="../script/admin/orders.js?v=3"></script>
   <script src="../script/admin/backup.js?v=1"></script>
-  <script src="../script/admin/main.js?v=3"></script>
+  <script src="../script/admin/main.js?v=4"></script>
 </body>
 </html>

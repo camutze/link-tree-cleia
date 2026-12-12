@@ -29,6 +29,8 @@ const adminState = {
   // Pedidos com a "Mensagem de aprovação" aberta: renderOrders mantém abertos ao redesenhar.
   openOrderMessages: new Set(),
   editingProductId: '',
+  productQuery: '',
+  productCategoryFilter: '',
   imageKey: '',
   imageUrl: '',
 };

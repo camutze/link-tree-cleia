@@ -20,7 +20,7 @@ Pedidos diretos da Cleia que ainda dependem de uma resposta dela.
 
 ### A confirmar com a Cleia antes de codar
 
-- [ ] **Botão de pedido agendado + Google Agenda.** É a etapa 2 abaixo (encomendas agendadas): no checkout, um botão “Agendar” com data/horário; na aprovação, criar evento no Google Agenda da conta vinculada. Começar pelas decisões da etapa 2.1.
+- [ ] **Botão de pedido agendado + Google Agenda.** Planejado em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md) (etapa 2 abaixo). Começar pelas decisões da seção 1 do plano.
 
 ## 1. Validação com a loja (P, quase sem código)
 
@@ -33,22 +33,26 @@ Depende da loja; não bloqueia as outras etapas.
 - [ ] Cadastrar os extras do cardápio impresso (café, copo, sacola, vela) quando a loja passar os preços.
 - [ ] (Opcional) Apagar no R2 as 2 fotos órfãs de produtos de teste já excluídos.
 
-## 2. Encomendas agendadas (G; começar pelas decisões)
+## 2. Encomendas agendadas e Google Agenda (G)
 
-1. [ ] (Pedido pela Cleia em 12/12/2026: botão de pedido agendado vinculado ao Google Agenda.) Decidir com a Cleia: quais produtos são “sob encomenda” (flag por produto ou por categoria); antecedência mínima; horários de retirada/entrega; limite por dia; dias bloqueados. O telefone passa a ser obrigatório nesse fluxo.
-2. [ ] Migration + API: data/horário no pedido, flag no produto, validações no Worker ([cloudflare/orders.mjs](./cloudflare/orders.mjs)) e no backup.
-3. [ ] Cardápio: botão/opção “Agendar pedido” com seletor de data/horário (confirmar se vale para todo pedido ou só para itens sob encomenda).
-4. [ ] Painel: filtro por data, visão “próximas encomendas” e data no PDF.
-5. [ ] Google Agenda: OAuth separado (authorization code, escopo `calendar.events`, `GOOGLE_CLIENT_SECRET` como secret, refresh token criptografado no D1, restrito ao `sub` vinculado). Criar o evento só na aprovação; remover no cancelamento; falha da API não desfaz a aprovação (gravar `calendar_sync_error`).
+Plano completo, com decisões sugeridas, modelo de dados, API, telas, fases e testes: [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md).
+
+1. [ ] Fase 0 — Cleia confirma as decisões da seção 1 do plano.
+2. [ ] Fase 1 — Migration 0014, regras de data/faixa/vaga no Worker, API e backup v3.
+3. [ ] Fase 2 — Cardápio: bloco “Para quando?” (o quanto antes / agendar).
+4. [ ] Fase 3 — Painel: aba Agendados, agenda da loja, produtos sob encomenda, PDF, CSV e fechamento.
+5. [ ] Fase 4 — Botão “Adicionar ao Google Agenda” (sem configuração).
+6. [ ] Fase 5 (opcional) — Sincronização automática com o Google Agenda (OAuth).
 
 ## 3. Domínio próprio (bloqueada até a compra)
 
-- [ ] Depois da compra: zona e Custom Domain na Cloudflare, `ALLOWED_ORIGINS` no `wrangler.toml`, origem autorizada no OAuth do Google (e redirect da etapa 2.5), testar `/`, `/<slug>`, `/pages/admin`, `/api/menu`. Manter `cleia.camutze.com` funcionando na transição.
+- [ ] Depois da compra: zona e Custom Domain na Cloudflare, `ALLOWED_ORIGINS` no `wrangler.toml`, origem autorizada no OAuth do Google (e o redirect do Google Agenda, fase 5 do plano), testar `/`, `/<slug>`, `/pages/admin`, `/api/menu`. Manter `cleia.camutze.com` funcionando na transição.
 
 ## Concluído
 
 Conferido em produção, do mais recente para o mais antigo.
 
+- [x] **12/12/2026 — Pesquisa de produtos no painel (publicado).** Campo de busca (sem acentos, todas as palavras, inclusive tamanho, etiqueta e categoria) e filtro por categoria acima da lista; Enter com um único resultado abre a edição. Linhas da lista não espremem mais o nome no celular.
 - [x] **12/12/2026 — Fechar caixa, mensagens com emojis e WhatsApp flutuante (publicado; migration 0013).** O “fechamento” pedido pela Cleia era o fechamento de caixa: botão “Fechar caixa” no painel baixa um CSV com os pedidos do histórico e os tira da lista (`orders.closed_at`; nada é apagado, pendentes ficam). Mensagens do cliente e de aprovação reescritas com emojis. Linktree sem o botão “Faça seu pedido no WhatsApp”, com ícone flutuante do WhatsApp. PDF assinado “camutze solutions”.
 - [x] **12/12/2026 — Pedidos: número legível e PDF automático (publicado).** Número do pedido DDMMHHMMSS no horário de Brasília (`formatOrderNumber` em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs); calculado de `created_at`, sem migration; o UUID continua sendo a chave) no painel, na mensagem do cliente, no PDF e no nome do arquivo. Aprovar (botão ou link da mensagem) já gera o link do PDF e abre a mensagem no histórico; “Gerar PDF” não fecha mais a mensagem nem faz a página pular (`adminState.openOrderMessages`).
 - [x] **12/12/2026 — Manutenção do código (publicado).** `script/admin.js` dividido em `script/admin/` (core, catalog, units, orders, backup, main); migration 0012 removeu `products.art`, `products.ifood_url`, `categories.shape` e as tabelas `admin_credentials`/`admin_recovery_tokens`; backup versão 2 (importa a 1). Backup do D1 antes: `~/backups-la-bolaria/d1-antes-0012-2026-12-12.sql`.

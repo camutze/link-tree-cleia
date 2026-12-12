@@ -210,6 +210,27 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   admin$('#logout').addEventListener('click', logoutAdmin);
   admin$('#new-product').addEventListener('click', resetProductForm);
+  admin$('#product-search').addEventListener('input', (event) => {
+    adminState.productQuery = event.target.value;
+    renderProductList();
+  });
+  admin$('#product-search').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && event.target.value) {
+      event.preventDefault();
+      event.target.value = '';
+      adminState.productQuery = '';
+      renderProductList();
+    } else if (event.key === 'Enter') {
+      // Enter com um único resultado abre a edição direto.
+      event.preventDefault();
+      const matches = filterProducts(adminState.products, adminState.productQuery, adminState.productCategoryFilter);
+      if (matches.length === 1) editProduct(matches[0]);
+    }
+  });
+  admin$('#product-category-filter').addEventListener('change', (event) => {
+    adminState.productCategoryFilter = event.target.value;
+    renderProductList();
+  });
   admin$('#add-size').addEventListener('click', () => {
     try { addSizeRows([{}]); } catch (error) { showFeedback(error.message, true); }
   });
