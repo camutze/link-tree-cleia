@@ -31,7 +31,7 @@ function renderUnitList() {
       <div class="mt-3 space-y-3">
         ${UNIT_LINK_FIELDS.map((field) => `
           <div class="flex items-center gap-2 rounded-xl bg-white p-2 ring-1 ring-black/5">
-            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${field.icon === '99' ? 'bg-[#FFF3C4]' : 'bg-bolaria-sageLight'} text-bolaria-olive">${UNIT_LINK_ICONS[field.icon]}</span>
+            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${['99', 'ifood'].includes(field.icon) ? 'overflow-hidden' : 'bg-bolaria-sageLight'} text-bolaria-olive">${UNIT_LINK_ICONS[field.icon]}</span>
             <label class="min-w-0 flex-1 text-xs font-semibold text-bolaria-forest" for="${escapeAdminHtml(unit.id)}-${field.name}">${field.label}
               <input id="${escapeAdminHtml(unit.id)}-${field.name}" name="${field.name}" type="${field.type}" ${field.type === 'tel' ? 'inputmode="tel" maxlength="24"' : 'maxlength="500"'} value="${escapeAdminHtml(unit[field.name] || '')}" placeholder="${field.placeholder}" disabled class="mt-1 w-full min-w-0 rounded-lg border border-bolaria-sage/30 bg-bolaria-cream px-2.5 py-2 text-sm font-normal text-bolaria-oliveDark disabled:opacity-70" />
             </label>
