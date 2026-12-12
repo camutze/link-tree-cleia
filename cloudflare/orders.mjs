@@ -485,12 +485,15 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
   // 1) `close` marca todos os pedidos decididos (inclusive de fechamentos cuja limpeza falhou)
   //    com o mesmo `closed_at` e os devolve para o painel gerar o CSV;
   // 2) `purge` apaga do banco exatamente os pedidos daquele `closed_at`. Pendentes nunca entram.
+  // Encomendas aprovadas para depois de hoje (Brasília) também não entram: continuam em
+  // "Agendados" até o dia, e só fecham num fechamento desse dia em diante.
   if (url.pathname === '/api/admin/orders/close' && request.method === 'POST') {
     const closedAt = Date.now();
     await env.DB.prepare(
       `UPDATE orders SET closed_at = ?
-       WHERE status IN ('approved', 'rejected', 'cancelled')`,
-    ).bind(closedAt).run();
+       WHERE status IN ('approved', 'rejected', 'cancelled')
+         AND NOT (status = 'approved' AND scheduled_date IS NOT NULL AND scheduled_date > ?)`,
+    ).bind(closedAt, brasiliaToday(closedAt).date).run();
     const [closed, pending] = await Promise.all([
       env.DB.prepare(
         `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config

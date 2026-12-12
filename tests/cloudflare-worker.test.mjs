@@ -218,7 +218,8 @@ class MockDatabase {
         if (query.startsWith('UPDATE orders SET closed_at = ?')) {
           let changes = 0;
           for (const order of database.orders) {
-            if (order.status !== 'pending') {
+            const futureApproved = order.status === 'approved' && order.scheduled_date && order.scheduled_date > values[1];
+            if (order.status !== 'pending' && !futureApproved) {
               order.closed_at = values[0];
               changes += 1;
             }
@@ -2169,4 +2170,39 @@ test('T11: the scheduled view lists pending and approved orders from today on, i
   const invalid = await list('outra');
   assert.equal(invalid.status, 400);
   assert.match((await invalid.json()).error, /agendados/);
+});
+
+test('T12: closing the register never closes nor purges approved orders scheduled after today', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', schedule_config: SCHEDULE_ON });
+  const today = brasiliaToday().date;
+  const tomorrow = addDays(today, 1);
+  const scheduled = (id, status, date) => ({ ...makeOrderRecord({ id, status }), scheduled_date: date, scheduled_slot: '09-12' });
+  env.DB.orders.push(
+    scheduled('future-approved', 'approved', tomorrow),
+    makeOrderRecord({ id: 'asap-approved', status: 'approved' }),
+    scheduled('future-rejected', 'rejected', tomorrow),
+    scheduled('today-approved', 'approved', today),
+    scheduled('past-approved', 'approved', addDays(today, -2)),
+    scheduled('future-pending', 'pending', tomorrow),
+  );
+  const token = await login(env);
+  const headers = { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const post = (path, body = {}) => worker.fetch(new Request(`https://api.example.workers.dev/api/admin/orders/${path}`, {
+    method: 'POST', headers, body: JSON.stringify(body),
+  }), env);
+
+  const closed = await (await post('close')).json();
+  assert.deepEqual(closed.orders.map((order) => order.id).sort(), ['asap-approved', 'future-rejected', 'past-approved', 'today-approved']);
+  // O CSV recebe a data agendada dos pedidos fechados.
+  assert.equal(closed.orders.find((order) => order.id === 'today-approved').scheduledDate, today);
+
+  assert.deepEqual(await (await post('purge', { closedAt: closed.closedAt })).json(), { deleted: 4 });
+  assert.deepEqual(env.DB.orders.map((order) => order.id).sort(), ['future-approved', 'future-pending']);
+  assert.equal(env.DB.orders.find((order) => order.id === 'future-approved').closed_at, undefined);
+
+  // A encomenda continua na lista de agendados.
+  const list = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=scheduled', { headers }), env);
+  assert.deepEqual((await list.json()).orders.map((order) => order.id).sort(), ['future-approved', 'future-pending']);
 });
