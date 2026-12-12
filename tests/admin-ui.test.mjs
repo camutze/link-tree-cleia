@@ -204,6 +204,12 @@ test('cardapio requires an address for delivery, keeps phone optional and explai
   assert.match(html, /type="radio" name="fulfillment" value="pickup" checked/);
   assert.match(html, /<label id="delivery-option" class="fulfillment-option">[\s\S]*?type="radio" name="fulfillment" value="delivery"/);
   assert.match(html, /acima de 7 km/);
+  // Endereço numa caixa só, e o formulário inteiro rola junto com a lista (sem altura máxima no rodapé).
+  assert.doesNotMatch(html, /delivery-address-details/);
+  assert.doesNotMatch(script, /delivery-address-details|addressDetails/);
+  assert.match(html, /placeholder="Rua, número, complemento e bairro"/);
+  assert.match(html, /<div id="bag-scroll" class="[^"]*overflow-y-auto[^"]*">\s*<ul id="bag-list"/);
+  assert.doesNotMatch(html, /id="bag-footer" class="[^"]*(max-h|overflow)/);
   assert.match(html, /Frete a combinar com a loja/);
   assert.doesNotMatch(html, /maps\.js|delivery-place-id|12 km|Maps API/i);
   assert.match(script, /address\.required = deliverySelected/);
@@ -232,7 +238,6 @@ test('delivery address becomes required only when delivery is selected', () => {
       },
     },
     'delivery-address': { required: true, value: 'old address', focus() { this.focused = true; } },
-    'delivery-address-details': { value: 'old detail' },
   };
   const context = loadScript('../script/cardapio.js', {
     URLSearchParams,
@@ -248,7 +253,6 @@ test('delivery address becomes required only when delivery is selected', () => {
 
   assert.equal(elements['delivery-address'].required, false);
   assert.equal(elements['delivery-address'].value, '');
-  assert.equal(elements['delivery-address-details'].value, '');
   elements['bag-fulfillment'].select('delivery');
   elements['bag-fulfillment'].listener({ type: 'change' });
   assert.equal(elements['delivery-fields'].classList.hidden, false);
@@ -903,4 +907,13 @@ test('approval link approves a pickup order only after the admin session is read
   assert.equal(requests.length, 1);
   assert.equal(rows.focused, true);
   assert.match(feedback.at(-1), /frete combinado/);
+});
+
+test('selected size keeps its contrast on hover and the home logo links to the official site', () => {
+  const css = readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+  const stores = readFileSync(new URL('../pages/stores.html', import.meta.url), 'utf8');
+
+  // O hover não pode trocar o fundo do tamanho escolhido (a letra branca sumia).
+  assert.match(css, /\.size-option\[aria-checked='true'\],\s*\.size-option\[aria-checked='true'\]:hover:not\(:disabled\)\s*\{[^}]*background: var\(--accent\);[^}]*color: white;/);
+  assert.match(stores, /<a href="https:\/\/labolaria\.com\.br\/" target="_blank" rel="noopener" aria-label="Site oficial da La Bolaria[^"]*"[^>]*>\s*<img src="\.\.\/src\/logo\.png" alt="Logo La Bolaria"/);
 });

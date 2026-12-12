@@ -191,7 +191,8 @@ body {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, white);
 }
-.size-option[aria-checked='true'] {
+.size-option[aria-checked='true'],
+.size-option[aria-checked='true']:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent);
   color: white;

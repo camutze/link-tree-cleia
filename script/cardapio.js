@@ -379,7 +379,6 @@ function setupDeliveryOption() {
     address.required = deliverySelected;
     if (!deliverySelected) {
       address.value = '';
-      $('#delivery-address-details').value = '';
     } else if (event) {
       address.focus();
     }
@@ -709,7 +708,6 @@ async function submitOrder() {
         customerPhone,
         fulfillment,
         address: fulfillment === 'delivery' ? $('#delivery-address').value.trim() : '',
-        addressDetails: fulfillment === 'delivery' ? $('#delivery-address-details').value.trim() : '',
         notes: $('#bag-notes').value.trim(),
         items: Object.entries(state.sacola).map(([key, quantity]) => {
           const [productId, variantId] = key.split('|');

@@ -24,23 +24,17 @@ Pedidos diretos da Cleia, com a causa já investigada. Itens de **cardápio/chec
 - [x] Mensagem do pedido termina com “✅ *Vendedor, clique para aprovar:*” e o link na linha de baixo.
 - [x] PDF da impressora com a logo La Bolaria em arte ASCII (Courier, `RECEIPT_LOGO` em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), WhatsApp formatado e “camutze dev” discreto no fim.
 - [x] Menos uso da Cloudflare: arquivos estáticos (`/css`, `/script`, `/src`, `/pages`, `/linktree`, ícones) servidos sem passar pelo Worker (`run_worker_first` em [wrangler.toml](./wrangler.toml)); `GET /api/menu` público fica 60 s no cache de borda (`menuResponse` em [cloudflare/catalog.mjs](./cloudflare/catalog.mjs)), invalidado ao alterar catálogo, lojas ou restaurar backup. O painel (com `Authorization`) sempre lê direto do D1.
+- [x] Checkout: lista e formulário da sacola rolam juntos (`#bag-scroll` em [pages/cardapio.html](./pages/cardapio.html)); com Entrega marcada, Nome e WhatsApp continuam acessíveis.
+- [x] Endereço numa caixa só (“Rua, número, complemento e bairro”); campo “Número e complemento” removido.
+- [x] Tamanho selecionado mantém fundo e letra no hover ([css/style.css](./css/style.css)).
+- [x] Logo grande da página inicial abre `https://labolaria.com.br/` em nova aba (só aparece em telas médias ou maiores, como antes).
 - [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica. Depois de publicar, conferir que `/pages/admin`, `/pages/cardapio`, `/linktree` e `/<slug>` abrem e que `/api/menu` responde com `Cache-Control: public, max-age=0, s-maxage=60`.
 
-### Checkout e cardápio (bugs)
-
-- [ ] **Nome e WhatsApp somem ao escolher Entrega.** Causa: o rodapé da sacola (`#bag-footer` em [pages/cardapio.html](./pages/cardapio.html)) tem `max-h-[52vh] overflow-y-auto`; com os campos de endereço, Nome/WhatsApp ficam fora da área visível e parecem ter sumido. Corrigir o layout da gaveta para que o formulário inteiro fique acessível (ex.: lista de itens e formulário rolando juntos, ou rodapé sem altura máxima e só o botão Enviar fixo). Conferir no celular (≈390×800).
-- [ ] **Endereço em uma caixa só.** Remover o campo “Número e complemento” (`#delivery-address-details`); manter apenas `#delivery-address` com placeholder “Rua, número, complemento, bairro”. O Worker já aceita `addressDetails` opcional ([cloudflare/orders.mjs](./cloudflare/orders.mjs)); basta não enviá-lo. Ajustar testes de UI.
-- [ ] **Tamanho selecionado fica sem texto** (botão “Grande” some a fonte). Causa em [css/style.css](./css/style.css): `.size-option:hover:not(:disabled)` tem especificidade maior que `.size-option[aria-checked='true']` e troca o fundo para quase branco, mantendo a letra branca. Fazer o estado selecionado vencer o hover (ex.: `.size-option[aria-checked='true'], .size-option[aria-checked='true']:hover { … }`) e conferir contraste com cores claras de categoria.
-
-### Painel administrativo
+### Painel administrativo (em andamento por outro agente no branch `painel`)
 
 - [ ] **Disponibilidade com botão deslizante.** Trocar o botão de texto “Tornar indisponível/Tornar disponível” da lista de produtos por um interruptor (switch) acessível: `role="switch"` + `aria-checked`, rótulo com o nome do produto, sem texto “Tornar…”. Código: `productRowHtml`/`toggleProductAvailability` em [script/admin.js](./script/admin.js) (procure `data-toggle-availability`). Manter a atualização otimista e o teste existente.
 - [ ] **Apagar loja.** Hoje não existe rota para excluir loja (`cloudflare/units.mjs` só tem criar/editar). Criar `DELETE /api/admin/units/:id` e botão “Apagar loja” no painel com confirmação digitando o nome. Decidir com a Cleia o que fazer com pedidos da loja (a tabela `orders` referencia `unit_id`): bloquear se houver pedidos, ou manter pedidos e só ocultar a loja. Não apagar lojas de produção em testes.
 - [ ] **“Sair” leva para a página da Cleia.** Hoje o botão `#logout` só esconde o painel. Depois de sair, redirecionar para `/` ([pages/stores.html](./pages/stores.html), “Seja bem-vinda, Cléia Kochem”).
-
-### Página da Cleia (raiz `/`)
-
-- [ ] **Imagem ao lado do nome da Cleia vira link para o site oficial** `https://labolaria.com.br/` (logo grande em [pages/stores.html](./pages/stores.html), `<img src="../src/logo.png" alt="Logo La Bolaria">`). Abrir em nova aba (`target="_blank" rel="noopener"`), com `aria-label` “Site oficial da La Bolaria”.
 
 ### A confirmar com a Cleia antes de codar
 

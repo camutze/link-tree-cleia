@@ -52,7 +52,7 @@
 
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
 
-  <link rel="stylesheet" href="../css/style.css?v=8" />
+  <link rel="stylesheet" href="../css/style.css?v=9" />
 </head>
 
 <body class="relative flex min-h-screen flex-col bg-bolaria-cream font-sans text-bolaria-forest antialiased">
@@ -231,9 +231,11 @@
       </button>
     </div>
 
-    <ul id="bag-list" class="flex-1 space-y-3 overflow-y-auto px-5 py-4"></ul>
+    <!-- Itens e formulário rolam juntos: nada do checkout fica escondido atrás de uma altura máxima. -->
+    <div id="bag-scroll" class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    <ul id="bag-list" class="space-y-3 px-5 py-4"></ul>
 
-    <div id="bag-footer" class="hidden max-h-[52vh] space-y-3 overflow-y-auto border-t border-bolaria-sage/20 px-5 pb-6 pt-4">
+    <div id="bag-footer" class="hidden space-y-3 border-t border-bolaria-sage/20 px-5 pb-6 pt-4">
       <fieldset id="bag-fulfillment">
         <legend class="text-sm font-semibold text-bolaria-forest">Como deseja receber?</legend>
         <div class="mt-1 flex gap-2">
@@ -251,10 +253,7 @@
       </fieldset>
       <div id="delivery-fields" class="hidden space-y-2 rounded-2xl bg-bolaria-sageLight/60 p-3">
         <label for="delivery-address" class="block text-sm font-semibold text-bolaria-forest">Endereço de entrega
-          <input id="delivery-address" type="text" autocomplete="street-address" maxlength="300" placeholder="Rua, número, bairro, cidade - UF" class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-3 py-2.5 text-sm font-normal" />
-        </label>
-        <label for="delivery-address-details" class="block text-sm font-semibold text-bolaria-forest">Número e complemento
-          <input id="delivery-address-details" type="text" maxlength="200" placeholder="Ex.: 123, casa 2" class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-3 py-2.5 text-sm font-normal" />
+          <input id="delivery-address" type="text" autocomplete="street-address" maxlength="300" placeholder="Rua, número, complemento e bairro" class="mt-1 w-full rounded-xl border border-bolaria-sage/40 bg-white px-3 py-2.5 text-sm font-normal" />
         </label>
         <p class="text-sm text-bolaria-forest/75">Frete a combinar com a loja. A equipe confere a rota manualmente; acima de 7 km, confirme a possibilidade de entrega. O pedido não será recusado automaticamente.</p>
       </div>
@@ -280,6 +279,7 @@
       </button>
       <button id="bag-clear" type="button" class="w-full rounded-full py-2 text-sm font-medium text-bolaria-forest/60 transition hover:text-bolaria-forest">Limpar pedido</button>
     </div>
+    </div>
   </aside>
 
   <!-- Toast -->
@@ -287,6 +287,6 @@
     class="pointer-events-none fixed left-1/2 top-20 z-[60] -translate-x-1/2 translate-y-4 rounded-full bg-bolaria-oliveDark px-5 py-3 text-sm font-medium text-white opacity-0 shadow-lg transition duration-300"></div>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/cardapio.js?v=11"></script>
+  <script src="../script/cardapio.js?v=12"></script>
 </body>
 </html>
