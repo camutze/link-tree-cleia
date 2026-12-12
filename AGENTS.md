@@ -1,64 +1,126 @@
-# Handoff para agentes
+# Guia para agentes
 
-Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) antes de alterar o projeto. Responda em português, salvo pedido em outro idioma.
+Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Leia também o [TAREFAS.md](./TAREFAS.md), com o que falta fazer, e o plano da tarefa que for implementar. Responda em português, salvo pedido em outro idioma.
+
+## Regras de trabalho
+
+- **Nunca publique código que não esteja commitado e enviado ao `origin/main`.** `npm run deploy:worker` recusa publicar com a árvore suja. Em 12/12/2026 um código publicado sem commit teve de ser recuperado do bundle da Cloudflare.
+- **Fase atual (desde 12/12/2026): o projeto ainda não está em uso real.** O usuário dispensou a confirmação para publicar e para aplicar migrations remotas. Continua obrigatório:
+  - commit e push antes do deploy;
+  - backup do D1 antes de migration: `npx wrangler d1 export la-bolaria-cardapio --remote --output ~/backups-la-bolaria/<nome>.sql`;
+  - conferir a produção depois.
+
+  Quando a loja passar a usar o site de verdade, volte a pedir confirmação.
+- **Ordem do deploy:**
+  - migration que **adiciona** coluna lida pelo código novo: primeiro a migration, depois o deploy;
+  - migration que **remove** coluna: primeiro o deploy, depois a migration.
+
+  Aplique migrations com `npm run db:migrate:remote` e nunca reaplique as que já estão aplicadas.
+- **Antes de concluir:** `npm test` (`node --test`), `git diff --check`, e revise `git diff` e `git status`.
+- **Cache dos arquivos:** alterou CSS ou JS? Incremente o `?v=N` no HTML que carrega o arquivo.
+- **Arquivos públicos:** o site publica a raiz do repositório como arquivos estáticos. Tudo que não deve ser público precisa estar no [.assetsignore](./.assetsignore), que hoje cobre `*.md`, `*.txt`, `cloudflare/`, `tests/`, `wrangler.toml` e `package*.json`.
+- **Secrets e cobrança:**
+  - nunca grave secrets no código nem na documentação;
+  - não configure faturamento nem chaves pagas de Maps;
+  - não configure variáveis só pelo painel da Cloudflare, porque `wrangler deploy` as substitui pelos valores do `[vars]`.
+- **Produção:**
+  - não crie lojas de teste em produção;
+  - não reverta alterações que já estavam no worktree.
+- **Ao terminar um item:** atualize o [TAREFAS.md](./TAREFAS.md) e este arquivo, se o estado ou alguma decisão mudar.
 
 ## Decisões de produto
 
-- Lojas e slugs são cadastrados pelo painel. `/` lista lojas existentes; nunca criar loja de teste em produção sem autorização.
-- Todas as lojas compartilham categorias, produtos, preços e disponibilidade. Links e configurações são individuais por loja.
-- O Linktree é um template único e passa a loja ao cardápio; não adicionar seletor de loja ao cardápio.
-- Botões públicos sem URL ficam ocultos.
-- Apagar loja apaga também todos os pedidos dela (inclusive de caixa fechado), mas só depois de digitar o nome e de uma segunda confirmação com a contagem de pedidos (`?pedidos=apagar`). Sugira backup antes.
-- Aprovação ou rejeição de pedidos é sempre decisão humana explícita. Abrir o link “Para a loja aprovar” com a conta Google vinculada conta como decisão humana (pedidos de entrega ainda exigem o frete). Pagamento online está fora do escopo por enquanto.
+- **Lojas e catálogo:**
+  - Lojas e slugs são cadastrados no painel; `/` lista só as lojas existentes.
+  - Todas as lojas compartilham categorias, produtos, preços e disponibilidade.
+  - Links e configurações são próprios de cada loja.
+- **Linktree e cardápio:**
+  - O Linktree é um template único e abre o cardápio com `?unidade=<id da loja>`.
+  - O cardápio **não tem seletor de loja**. Sem loja válida, ele usa a única loja cadastrada ou manda para `/`.
+  - Botões públicos sem URL ficam ocultos.
+- **Pedidos:**
+  - Aprovar ou rejeitar é sempre decisão humana explícita.
+  - Abrir o link "Para a loja aprovar" (`/pages/admin?aprovar=<id>`) com a conta Google vinculada conta como decisão humana. Retirada é aprovada na hora. Entrega abre o pedido pedindo o frete, que pode ser um valor ou "frete grátis".
+  - A referência de 7 km é só orientação para a loja conferir; não há cálculo de distância nem recusa automática.
+- **Fechar caixa:** o painel baixa o CSV e **depois apaga do banco** os pedidos fechados; o CSV passa a ser o registro deles. Pendentes nunca são tocados.
+- **Apagar loja:** apaga também todos os pedidos dela. Só acontece depois de digitar o nome e de uma segunda confirmação com a contagem de pedidos (`?pedidos=apagar`). Sugira um backup antes.
+- **Fora do escopo:** pagamento online.
 
-## Estado implementado
+## Arquitetura e estado (verificado em produção em 12/12/2026)
 
-- Worker Cloudflare, D1 e R2; página inicial com seletor de lojas e painel administrativo.
-- Login exclusivo do Google Identity Services, vínculo de uma conta pelo `sub` em `admin_google_account` e sessão de 12 horas; o token fica no `localStorage` (vale em todas as abas, para o link de aprovação não pedir login de novo) e “Sair” o apaga.
-- Catálogo compartilhado, painel de disponibilidade rápida, fotos WebP e botões personalizados por loja (até 20).
-- Backup ZIP autenticado do banco e imagens, com limites e importação em blocos; contém dados pessoais de pedidos e deve ser protegido.
-- Melhorias mobile do Linktree, autenticação Google direta na página inicial e animações da logo com suporte a `prefers-reduced-motion`.
-- Fluxo público de pedidos com endereço livre, origem manual por loja, subtotal recalculado no Worker, pedido pendente e link de rota gratuito; migration 0009 aplicada e Worker publicado.
-- Painel de pedidos pendentes/histórico, decisões humanas e mensagem de aprovação manual; migration 0010 aplicada e funcionalidade publicada.
-- PDF térmico de 80 mm para pedido aprovado ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), com link assinado por HMAC (`SESSION_SECRET`) válido por 7 dias e sem tabela no D1. Cancelar o pedido invalida o PDF. Na entrega, o PDF traz um QR code de largura total com a rota do Google Maps só com destino (`deliveryRouteUrl`, sem origem: parte de onde o motoboy estiver), gerado com `qrcode-generator`.
-- Cardápio 100% alimentado pelo cadastro: sem catálogo fixo no código e sem ilustrações geradas; produto sem foto mostra o ícone e a cor da categoria. A rota `/api/admin/seed` foi removida. A migration 0012 apagou `products.art`, `products.ifood_url`, `categories.shape` e as tabelas do login por senha (0007); o backup passou para a versão 2 e ainda importa a versão 1. `units.ifood_url` continua (botão iFood da loja).
-- Fechar caixa (migration 0013), em duas etapas: `POST /api/admin/orders/close` marca todos os pedidos decididos com o mesmo `orders.closed_at` (inclusive os de um fechamento cuja limpeza falhou) e os devolve; depois de gerar o CSV, o painel chama `POST /api/admin/orders/purge` com esse `closedAt`, que **apaga** esses pedidos do D1 (decisão do usuário: o CSV passa a ser o registro). o painel pede o nome de quem fecha o caixa (lembra o último no `localStorage`) e baixa um CSV (`;`, vírgula decimal, BOM) com um cabeçalho do fechamento (título “La Bolaria — <loja> — Fechamento de caixa”, caixa, data, contagens, agendados e total aprovado; coluna “Agendado para” já preparada para os pedidos agendados) e depois os pedidos; o nome não é gravado no D1. Pendentes nunca são marcados nem apagados.
-- Número do pedido exibido: DDMMHHMMSS de `created_at` no horário de Brasília (`formatOrderNumber`); o UUID continua sendo a chave.
-- Link de aprovação na mensagem do pedido: `/pages/admin?aprovar=<id>`; o painel aprova depois do login (retirada) ou abre o pedido pedindo o frete (entrega).
-- Cache: estáticos não passam pelo Worker (`run_worker_first` com exclusões em `wrangler.toml`); `/api/menu` público fica 60 s no cache de borda por POP e é invalidado (só no POP atual) a cada alteração administrativa de catálogo, lojas ou backup. Em outros POPs a mudança pode levar até 60 s para aparecer.
-- Tamanhos de produto (`product_variants`, migration 0011): `/api/menu` expõe `tamanhos`; com tamanhos, `products.price_cents` guarda o menor preço. A sacola usa a chave `produto|tamanho`.
+**Infraestrutura**
+- Worker `link-tree-cleia` em `https://cleia.camutze.com`; D1 e R2 `la-bolaria-cardapio` (IDs e bindings em [wrangler.toml](./wrangler.toml)).
+- Migrations **0001 a 0013** aplicadas.
+- Os arquivos estáticos não passam pelo Worker (`run_worker_first` com exclusões no `wrangler.toml`).
+- `/api/menu` fica 60 s no cache de borda e chega ao navegador com `no-cache`, porque a zona tem um Browser Cache TTL de 4 h que sobrescreveria um `max-age=0`.
+- Toda alteração administrativa no catálogo, nas lojas ou no backup invalida o cache do POP atual. Nos outros POPs a mudança pode levar até 60 s para aparecer.
 
-## Produção — última verificação em 2026-12-12
+**Login e sessão**
+- Login só pelo Google Identity Services. `ADMIN_GOOGLE_EMAIL` autoriza o primeiro vínculo, e o `sub` da conta fica salvo em `admin_google_account`.
+- Sessão de 12 horas, assinada com `SESSION_SECRET` (secret, mínimo de 32 caracteres). O token fica no `localStorage` e vale em todas as abas; "Sair" o apaga.
+- `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` ficam no `[vars]` do `wrangler.toml`. Não há senha local.
 
-- Worker `link-tree-cleia`; `https://cleia.camutze.com`; D1 e R2 `la-bolaria-cardapio` (IDs e bindings em [wrangler.toml](./wrangler.toml)).
-- Migrations 0001–0013 estão aplicadas; o fluxo público e o painel administrativo de pedidos estão publicados. Não as reaplique.
-- A conta Google administradora está vinculada; variáveis `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` estão no `[vars]` de `wrangler.toml`; `SESSION_SECRET` é secret e continua necessário.
-- Não crie lojas de teste em produção. Crie lojas pelo painel somente quando solicitado.
+**Catálogo** ([cloudflare/catalog.mjs](./cloudflare/catalog.mjs))
+- Vem 100% do cadastro, sem nada fixo no código. Produto sem foto mostra o ícone e a cor da categoria.
+- Fotos JPG, PNG ou WebP de até 5 MB são convertidas para WebP no painel; o R2 guarda só WebP.
+- Cada produto aceita até 10 tamanhos (`product_variants`), cada um com preço e disponibilidade. Com tamanhos, `products.price_cents` guarda o menor preço. A sacola usa a chave `produto|tamanho`.
 
-## Regras de desenvolvimento e publicação
+**Lojas** ([cloudflare/units.mjs](./cloudflare/units.mjs))
+- Cada loja tem WhatsApp, links, até 20 botões personalizados e um endereço de origem opcional para a rota.
+- `units.ifood_url` é o botão iFood da loja.
 
-- **Nunca publique código que não esteja commitado e enviado ao `origin/main`.** Em 12/12/2026 o PDF de pedidos foi publicado sem commit e teve de ser recuperado do bundle da Cloudflare. `npm run deploy:worker` recusa publicar com a árvore suja.
-- Testes: `npm test` (`node --test`). Antes de concluir, rode testes relevantes, `git diff --check` e revise `git diff`/`git status`.
-- Deploy: `npm run deploy:worker`. Migrations remotas: `npm run db:migrate:remote`, somente após confirmar explicitamente conta, banco, migration pendente e impacto.
-- **Fase atual (desde 12/12/2026): o projeto ainda não está em uso real.** O usuário dispensou a confirmação para publicar (`npm run deploy:worker`) e para aplicar migrations remotas. Continua obrigatório: commit e push antes do deploy, backup do D1 antes de migration e conferir produção depois. Quando a loja passar a usar o site de verdade, volte a pedir confirmação. Não configurar faturamento ou chaves pagas de Maps.
-- Não configure as variáveis Google somente pelo painel Cloudflare: `wrangler deploy` as substitui pelos valores em `[vars]`. Nunca grave secrets no código ou documentação.
-- O site publica a raiz do repositório como arquivos estáticos; tudo que não deve ser público precisa estar no [.assetsignore](./.assetsignore) (inclui `*.md`, `cloudflare/`, `tests/`).
-- Atualizações de CSS/JS exigem incrementar `?v=N` no HTML correspondente. Não revertir alterações preexistentes do worktree.
+**Pedidos** ([cloudflare/orders.mjs](./cloudflare/orders.mjs))
+- **Criação (`POST /api/orders`):**
+  - tem limite de requisições;
+  - o subtotal é recalculado no Worker a partir do catálogo;
+  - o endereço é texto livre;
+  - o pedido nasce `pending`;
+  - o link de rota do Google Maps é gratuito e não precisa de chave.
+- **Número exibido:** DDMMHHMMSS do `created_at` no horário de Brasília (`formatOrderNumber`). O UUID continua sendo a chave.
+- **Painel (`GET /api/admin/orders?view=pending|history`):**
+  - `POST …/<id>/approve|reject|cancel`;
+  - a aprovação de entrega exige `deliveryFeeCents`, que pode ser 0.
+- **PDF térmico de 80 mm** ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)):
+  - PDF 1.4 feito à mão, com logo ASCII, número com `#`, faixas pretas e valores à direita;
+  - na entrega, um QR code com a rota só com destino (`deliveryRouteUrl`, via `qrcode-generator`);
+  - link assinado por HMAC (`SESSION_SECRET`), válido por 7 dias e sem tabela no D1. Cancelar o pedido invalida o link.
+- **Fechar caixa**, em duas etapas:
+  1. `POST /api/admin/orders/close` marca todos os pedidos decididos com o mesmo `closed_at` e os devolve.
+  2. O painel gera o CSV e chama `POST /api/admin/orders/purge {closedAt}`, que apaga esses pedidos.
+
+  Se a limpeza falhar, os pedidos entram de novo no próximo fechamento.
+
+  O CSV:
+  - usa `;`, vírgula decimal, BOM e CRLF;
+  - começa com o cabeçalho "La Bolaria — <loja> — Fechamento de caixa", a pessoa do caixa (perguntada e lembrada no `localStorage`; não vai para o D1), as contagens, os agendados e o total aprovado;
+  - já tem a coluna "Agendado para".
+- **WhatsApp:** links com mensagem usam `https://api.whatsapp.com/send?phone=…&text=…`. Não use `wa.me`: o redirecionamento dele troca emojis por "�".
+
+**Backup** ([cloudflare/backup.mjs](./cloudflare/backup.mjs))
+- ZIP autenticado com `backup.json` e as imagens, até 150 MB (JSON até 20 MB), enviado em partes de 25 MB.
+- Formato atual: versão 2; também importa a versão 1.
+- Contém dados pessoais de pedidos e deve ser protegido.
+
+**Painel**
+- Uma página com três abas, cada uma com endereço próprio:
+  - `#pedidos`, a principal;
+  - `#cardapio`: produtos, busca, novo produto e categorias;
+  - `#lojas`: lojas e backup.
+- Os avisos aparecem numa faixa flutuante no topo (`showFeedback`).
 
 ## Arquivos principais
 
-- [cloudflare/worker.mjs](./cloudflare/worker.mjs) — ponto de entrada: roteamento de páginas, API pública e rotas administrativas (exige sessão).
-- [cloudflare/http.mjs](./cloudflare/http.mjs) — JSON, CORS, leitura de corpo; [cloudflare/auth.mjs](./cloudflare/auth.mjs) — login Google e sessão.
-- [cloudflare/catalog.mjs](./cloudflare/catalog.mjs) — cardápio, categorias, produtos, tamanhos e fotos; [cloudflare/units.mjs](./cloudflare/units.mjs) — lojas.
-- [cloudflare/orders.mjs](./cloudflare/orders.mjs) — pedidos, decisões e link do PDF; [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) — gerador do PDF térmico.
-- [cloudflare/backup.mjs](./cloudflare/backup.mjs) — backup (exportar/validar/restaurar); [cloudflare/backup-archive.mjs](./cloudflare/backup-archive.mjs) — formato ZIP.
-- [cloudflare/migrations/](./cloudflare/migrations/) — schema D1.
-- [pages/stores.html](./pages/stores.html), [script/stores.js](./script/stores.js) — raiz e seletor.
-- [linktree.html](./linktree.html), [script/links.js](./script/links.js) — Linktree (abre o cardápio com `?unidade=<id da loja>`, não o slug).
-- [pages/cardapio.html](./pages/cardapio.html), [script/cardapio.js](./script/cardapio.js) — catálogo e checkout.
-- [pages/admin.html](./pages/admin.html) e [script/admin/](./script/admin/) — painel em três abas na mesma página, com endereço próprio: `#pedidos` (principal), `#cardapio` (produtos, novo produto, categorias) e `#lojas` (lojas e backup); `showAdminTab`/`adminTabFromHash` em `core.js`. Painel, um script por tela, carregados nesta ordem: `core` (estado, API, utilidades), `catalog`, `units`, `orders`, `backup`, `main` (login, listeners). São scripts comuns que compartilham o escopo global; os testes os carregam na mesma ordem com `loadAdminScripts`.
-- [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs), [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs) — testes.
-
-## Tarefas
-
-A lista do que falta fazer, com contexto, ordem e o que já foi concluído, está em [TAREFAS.md](./TAREFAS.md). Atualize-a ao terminar cada item.
+- [cloudflare/worker.mjs](./cloudflare/worker.mjs): entrada; roteia páginas, API pública e rotas administrativas (que exigem sessão).
+- [cloudflare/http.mjs](./cloudflare/http.mjs): JSON, CORS e leitura de corpo. [cloudflare/auth.mjs](./cloudflare/auth.mjs): login Google e sessão.
+- [cloudflare/catalog.mjs](./cloudflare/catalog.mjs): cardápio, categorias, produtos, tamanhos e fotos. [cloudflare/units.mjs](./cloudflare/units.mjs): lojas.
+- [cloudflare/orders.mjs](./cloudflare/orders.mjs): pedidos, decisões, fechamento e link do PDF. [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs): PDF, número do pedido e QR code.
+- [cloudflare/backup.mjs](./cloudflare/backup.mjs) e [cloudflare/backup-archive.mjs](./cloudflare/backup-archive.mjs): backup e formato ZIP.
+- [cloudflare/migrations/](./cloudflare/migrations/): schema do D1.
+- [pages/stores.html](./pages/stores.html) e [script/stores.js](./script/stores.js): página inicial e login direto.
+- [linktree.html](./linktree.html) e [script/links.js](./script/links.js): Linktree.
+- [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./script/cardapio.js): cardápio, sacola e envio do pedido.
+- [pages/admin.html](./pages/admin.html) e [script/admin/](./script/admin/): painel.
+  - Scripts comuns que compartilham o escopo global, carregados nesta ordem: `core` (estado, API, abas, avisos), `catalog`, `units`, `orders`, `backup`, `main` (login e eventos).
+  - Os testes carregam os scripts na mesma ordem com `loadAdminScripts`.
+- [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs) testa o Worker com um `MockDatabase` que reconhece as queries pelo texto. Uma query nova precisa de suporte no mock.
+- [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs) testa painel, cardápio e Linktree em `vm`. Arrays criados dentro do `vm` precisam de spread (`[...arr]`) antes de um `deepEqual`.
