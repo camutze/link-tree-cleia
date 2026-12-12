@@ -55,7 +55,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - [pages/stores.html](./pages/stores.html), [script/stores.js](./script/stores.js) — raiz e seletor.
 - [linktree.html](./linktree.html), [script/links.js](./script/links.js) — Linktree (abre o cardápio com `?unidade=<id da loja>`, não o slug).
 - [pages/cardapio.html](./pages/cardapio.html), [script/cardapio.js](./script/cardapio.js) — catálogo e checkout.
-- [pages/admin.html](./pages/admin.html) e [script/admin/](./script/admin/) — painel, um script por tela, carregados nesta ordem: `core` (estado, API, utilidades), `catalog`, `units`, `orders`, `backup`, `main` (login, listeners). São scripts comuns que compartilham o escopo global; os testes os carregam na mesma ordem com `loadAdminScripts`.
+- [pages/admin.html](./pages/admin.html) e [script/admin/](./script/admin/) — painel em três abas na mesma página, com endereço próprio: `#pedidos` (principal), `#cardapio` (produtos, novo produto, categorias) e `#lojas` (lojas e backup); `showAdminTab`/`adminTabFromHash` em `core.js`. Painel, um script por tela, carregados nesta ordem: `core` (estado, API, utilidades), `catalog`, `units`, `orders`, `backup`, `main` (login, listeners). São scripts comuns que compartilham o escopo global; os testes os carregam na mesma ordem com `loadAdminScripts`.
 - [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs), [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs) — testes.
 
 ## Tarefas

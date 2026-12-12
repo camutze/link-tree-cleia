@@ -1355,3 +1355,42 @@ test('admin feedback floats over the page and hides itself', () => {
   assert.equal(attributes.role, 'status');
   assert.equal(timers.at(-1)[1], 6000);
 });
+
+test('admin panel has three tabs with their own address, Pedidos being the main one', () => {
+  const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
+  for (const [tab, label] of [['pedidos', 'Pedidos'], ['cardapio', 'Cardápio'], ['lojas', 'Lojas e backup']]) {
+    assert.match(html, new RegExp(`href="#${tab}" data-admin-tab-link="${tab}"[^>]*>${label}<`));
+    assert.match(html, new RegExp(`data-admin-tab="${tab}"`));
+  }
+  // Cada seção na aba certa.
+  const between = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
+  assert.match(between('data-admin-tab="pedidos"', 'data-admin-tab="lojas"'), /id="orders-heading"/);
+  assert.match(between('data-admin-tab="lojas"', 'data-admin-tab="cardapio"'), /id="unit-list"[\s\S]*Backup do banco/);
+  assert.match(html.slice(html.indexOf('data-admin-tab="cardapio"')), /id="product-list"[\s\S]*id="product-form"[\s\S]*id="category-form"/);
+
+  const panels = ['pedidos', 'cardapio', 'lojas'].map((tab) => {
+    const classes = new Set(tab === 'pedidos' ? [] : ['hidden']);
+    return { dataset: { adminTab: tab }, classes, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
+  });
+  const links = ['pedidos', 'cardapio', 'lojas'].map((tab) => ({
+    dataset: { adminTabLink: tab }, attrs: {}, className: '',
+    setAttribute(name, value) { this.attrs[name] = value; }, removeAttribute(name) { delete this.attrs[name]; },
+  }));
+  const title = { textContent: '' };
+  const context = loadAdminScripts({
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => (selector === '#admin-tab-title' ? title : null),
+      querySelectorAll: (selector) => (selector === '[data-admin-tab]' ? panels : links),
+    },
+  });
+  assert.equal(context.adminTabFromHash(''), 'pedidos');
+  assert.equal(context.adminTabFromHash('#lojas'), 'lojas');
+  assert.equal(context.adminTabFromHash('#qualquer'), 'pedidos');
+
+  context.showAdminTab('cardapio');
+  assert.deepEqual(panels.map((panel) => panel.classes.has('hidden')), [true, false, true]);
+  assert.equal(links[1].attrs['aria-current'], 'page');
+  assert.equal(links[0].attrs['aria-current'], undefined);
+  assert.equal(title.textContent, 'Cardápio');
+});

@@ -51,12 +51,20 @@
 
     <section id="admin-panel" class="hidden">
       <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Gerenciar cardápio</h1>
-          <p class="mt-1 text-sm text-bolaria-forest/70">Produtos e preços são compartilhados entre todas as lojas cadastradas.</p>
-        </div>
+        <h1 id="admin-tab-title" class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Pedidos</h1>
         <p id="public-menu-links" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-bolaria-forest/70"></p>
       </div>
+
+      <!-- Abas do painel: cada uma tem endereço próprio (#pedidos, #cardapio, #lojas). -->
+      <nav class="sticky top-0 z-30 -mx-4 mt-4 bg-bolaria-cream/95 px-4 py-2 backdrop-blur md:mx-0 md:rounded-full md:px-2" aria-label="Seções do painel">
+        <div class="grid grid-cols-3 gap-2">
+          <a href="#pedidos" data-admin-tab-link="pedidos" class="rounded-full px-3 py-2.5 text-center text-sm font-semibold">Pedidos</a>
+          <a href="#cardapio" data-admin-tab-link="cardapio" class="rounded-full px-3 py-2.5 text-center text-sm font-semibold">Cardápio</a>
+          <a href="#lojas" data-admin-tab-link="lojas" class="rounded-full px-3 py-2.5 text-center text-sm font-semibold">Lojas e backup</a>
+        </div>
+      </nav>
+
+      <div data-admin-tab="pedidos">
 
       <section class="mt-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6" aria-labelledby="orders-heading">
         <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -82,7 +90,9 @@
         </div>
         <div id="orders-list" class="mt-4 space-y-3" aria-live="polite"></div>
       </section>
+      </div>
 
+      <div data-admin-tab="lojas" class="hidden">
       <section class="mt-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6">
         <h2 class="font-serif text-2xl font-semibold">Lojas</h2>
         <p class="mt-1 text-sm text-bolaria-forest/70">Crie uma loja e escolha o endereço público. Os produtos continuam compartilhados; os links são próprios de cada loja.</p>
@@ -122,13 +132,16 @@
           </form>
         </div>
       </section>
+      </div>
 
+      <div data-admin-tab="cardapio" class="hidden">
+      <p class="mt-6 text-sm text-bolaria-forest/70">Produtos e preços são compartilhados entre todas as lojas cadastradas.</p>
       <div id="empty-catalog" class="hidden mt-6 rounded-2xl border border-bolaria-creamBorder bg-bolaria-creamWarm p-5">
         <p class="font-semibold text-bolaria-oliveDark">Nenhum produto cadastrado.</p>
         <p class="mt-1 text-sm text-bolaria-oliveDark/80">Cadastre as categorias e os produtos manualmente. Todo produto precisa de preço; use R$ 0,00 se for gratuito.</p>
       </div>
 
-      <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,.7fr)]">
+      <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,.7fr)]">
         <section class="rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6">
           <div class="flex items-center justify-between gap-3">
             <h2 class="font-serif text-2xl font-semibold">Produtos</h2>
@@ -218,15 +231,16 @@
           </section>
         </div>
       </div>
+      </div>
     </section>
   </main>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/admin/core.js?v=6"></script>
+  <script src="../script/admin/core.js?v=7"></script>
   <script src="../script/admin/catalog.js?v=3"></script>
   <script src="../script/admin/units.js?v=4"></script>
-  <script src="../script/admin/orders.js?v=7"></script>
+  <script src="../script/admin/orders.js?v=8"></script>
   <script src="../script/admin/backup.js?v=2"></script>
-  <script src="../script/admin/main.js?v=6"></script>
+  <script src="../script/admin/main.js?v=7"></script>
 </body>
 </html>

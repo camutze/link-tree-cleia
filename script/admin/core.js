@@ -116,6 +116,43 @@ async function adminRequest(path, options = {}) {
   return data;
 }
 
+// Abas do painel, com endereço próprio na URL (#pedidos, #cardapio, #lojas). Pedidos é a principal.
+const ADMIN_TABS = {
+  pedidos: 'Pedidos',
+  cardapio: 'Cardápio',
+  lojas: 'Lojas e backup',
+};
+
+function adminTabFromHash(hash) {
+  const tab = String(hash || '').replace(/^#/, '');
+  return Object.hasOwn(ADMIN_TABS, tab) ? tab : 'pedidos';
+}
+
+function showAdminTab(tab) {
+  const current = Object.hasOwn(ADMIN_TABS, tab) ? tab : 'pedidos';
+  for (const panel of document.querySelectorAll?.('[data-admin-tab]') ?? []) {
+    panel.classList.toggle('hidden', panel.dataset.adminTab !== current);
+  }
+  for (const link of document.querySelectorAll?.('[data-admin-tab-link]') ?? []) {
+    const selected = link.dataset.adminTabLink === current;
+    if (selected) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    link.className = `rounded-full px-3 py-2.5 text-center text-sm font-semibold transition ${selected
+      ? 'bg-bolaria-olive text-white shadow-sm'
+      : 'bg-white text-bolaria-oliveDark ring-1 ring-bolaria-sage/40 hover:bg-bolaria-sageLight'}`;
+  }
+  const title = document.querySelector?.('#admin-tab-title');
+  if (title) title.textContent = ADMIN_TABS[current];
+  return current;
+}
+
+/** Abre uma aba trocando o endereço (o botão Voltar do navegador volta para a anterior). */
+function goToAdminTab(tab) {
+  if (adminTabFromHash(window.location.hash) === tab && window.location.hash) return showAdminTab(tab);
+  window.location.hash = tab; // dispara hashchange, que chama showAdminTab
+  return tab;
+}
+
 function setAuthenticated(authenticated) {
   setAuthPanel(authenticated ? 'admin-panel' : 'login-panel');
   admin$('#logout').classList.toggle('hidden', !authenticated);

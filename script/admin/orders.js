@@ -159,6 +159,11 @@ function renderOrders() {
 function highlightOrder(orderId) {
   const row = document.querySelector(`[data-order-row="${orderId}"]`);
   if (!row) return null;
+  // O pedido fica na aba Pedidos: abre a aba sem criar entrada no histórico do navegador.
+  if (adminTabFromHash(window.location?.hash) !== 'pedidos' || window.location?.hash !== '#pedidos') {
+    globalThis.history?.replaceState?.(null, '', '#pedidos');
+  }
+  showAdminTab('pedidos');
   row.classList.add('ring-2', 'ring-bolaria-olive');
   row.scrollIntoView({ behavior: 'smooth', block: 'center' });
   return row;
