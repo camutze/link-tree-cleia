@@ -1322,3 +1322,9 @@ test('admin links the public menu of each store with its id', () => {
   context.renderPublicMenuLinks();
   assert.match(container.innerHTML, /Cadastre uma loja/);
 });
+
+test('customer order message ends with the store thanks before the approval link', () => {
+  const source = readFileSync(new URL('../script/cardapio.js', import.meta.url), 'utf8');
+  assert.match(source, /`💚 \*La Bolaria \$\{unit\.nome\} agradece!\*`,/);
+  assert.doesNotMatch(source, /Aguardo a confirmação do pedido/);
+});

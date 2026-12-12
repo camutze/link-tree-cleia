@@ -557,7 +557,7 @@ function buildWhatsAppUrl(order) {
       : ['🏪 *Retirada na loja*']),
     ...(order.notes ? ['', `📝 *Observações:* ${order.notes}`] : []),
     '',
-    'Aguardo a confirmação do pedido. Obrigado! 😊',
+    `💚 *La Bolaria ${unit.nome} agradece!*`,
     '',
     '──────────',
     '✅ *Vendedor, clique para aprovar:*',
