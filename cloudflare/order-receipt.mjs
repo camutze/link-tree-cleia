@@ -146,69 +146,109 @@ export function createOrderReceiptPdf(order) {
   const margin = 15;
   const maxTextWidth = pageWidth - margin * 2;
   const lines = [];
+  // As larguras medidas são da Helvetica normal; no negrito os dígitos têm a mesma
+  // largura e as letras são um pouco mais largas, então 3% basta para alinhar.
+  const textWidth = (text, size, bold) => receiptTextWidth(text, size) * (bold ? 1.03 : 1);
   const addText = (text, { size = 9, bold = false, centered = false } = {}) => {
-    // As larguras medidas são da Helvetica normal; o negrito é ~8% mais largo.
     const width = bold ? maxTextWidth * 0.92 : maxTextWidth;
     for (const line of wrapReceiptText(text, width, size)) {
       lines.push({ text: line, size, bold, centered, height: size + 3 });
     }
   };
-  const addRule = (weight = 0.5) => lines.push({ rule: true, weight, height: weight > 1 ? 13 : 11 });
+  /** Linha separadora: fina, grossa (weight > 1) ou tracejada. */
+  const addRule = (weight = 0.5, dashed = false) => lines.push({ rule: true, weight, dashed, height: weight > 1 ? 13 : 11 });
+  /** Faixa preta com texto branco centralizado (títulos de seção). */
+  const addBar = (text, size = 9) => lines.push({ bar: true, text, size, height: size + 9 });
+  /** Texto à esquerda e valor alinhado à direita; o texto quebra antes de encostar no valor. */
+  const addRow = (left, right, { size = 9, bold = false } = {}) => {
+    const rightWidth = textWidth(right, size, bold);
+    const wrapped = wrapReceiptText(left, (maxTextWidth - rightWidth - 8) * (bold ? 0.92 : 1), size);
+    wrapped.forEach((text, index) => {
+      lines.push({ text, size, bold, height: size + 3, right: index === wrapped.length - 1 ? right : '' });
+    });
+  };
+  const addSpacer = (height) => lines.push({ spacer: true, height });
   const addLogo = (size = 7) => {
     const columns = Math.max(...RECEIPT_LOGO.map((line) => line.length));
     const x = (pageWidth - columns * 0.6 * size) / 2; // Courier: 600/1000 por caractere.
     for (const line of RECEIPT_LOGO) lines.push({ text: line, size, mono: true, x, height: size + 0.5 });
-    lines.push({ spacer: true, height: 6 });
+    addSpacer(8);
   };
   const currency = (cents) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
+  const isDelivery = order.fulfillment === 'delivery';
+  const hasFee = isDelivery && order.delivery_fee_cents != null;
 
+  // Cabeçalho: logo, número grande com # e a faixa "PEDIDO APROVADO".
   addLogo();
-  addText(`PEDIDO ${formatOrderNumber(order.created_at)}`, { size: 10, bold: true, centered: true });
-  addText('PEDIDO APROVADO', { bold: true, centered: true });
-  // Bloco de destaque: quem recebe (e onde, na entrega) em letra grande, para o motoboy
-  // ou o balcão lerem de longe. Linhas grossas separam do resto do recibo.
-  addRule(2);
-  addText(order.fulfillment === 'delivery' ? 'ENTREGA' : 'RETIRADA NA LOJA', { size: 11, bold: true, centered: true });
+  addText(`#${formatOrderNumber(order.created_at)}`, { size: 20, bold: true, centered: true });
+  addSpacer(3);
+  addBar('PEDIDO APROVADO');
+  addText(`Feito em ${formatReceiptDate(order.created_at)}`, { size: 8, centered: true });
+  addText(`Aprovado em ${formatReceiptDate(order.status_updated_at)}`, { size: 8, centered: true });
+  addSpacer(4);
+
+  // Destino: quem recebe (e onde, na entrega) em letra grande, para o motoboy ou o balcão.
+  addBar(isDelivery ? 'ENTREGA' : 'RETIRADA NA LOJA', 11);
+  addSpacer(3);
   addText(order.customer_name.toUpperCase(), { size: 15, bold: true });
-  if (order.fulfillment === 'delivery') addText(order.delivery_address, { size: 13, bold: true });
+  if (isDelivery) addText(order.delivery_address, { size: 13, bold: true });
   if (order.customer_phone) addText(`Tel.: ${formatReceiptPhone(order.customer_phone)}`, { size: 11, bold: true });
   addRule(2);
-  addText(`Loja: ${order.unit_name}`, { bold: true });
-  addText(`Criado em: ${formatReceiptDate(order.created_at)}`);
-  addText(`Aprovado em: ${formatReceiptDate(order.status_updated_at)}`);
-  addRule();
-  addText('ITENS', { bold: true });
-  for (const item of order.items) {
-    addText(`${item.quantity} x ${item.name}: ${currency(item.lineTotalCents)}`);
+  addRow('Loja', order.unit_name, { bold: true });
+  addSpacer(4);
+
+  // Itens com o valor alinhado à direita.
+  addBar('ITENS');
+  addSpacer(3);
+  for (const item of order.items) addRow(`${item.quantity}x ${item.name}`, currency(item.lineTotalCents));
+  if (order.notes) {
+    addRule(0.5, true);
+    addText('Observações:', { bold: true });
+    addText(order.notes);
   }
-  if (order.notes) addText(`Observações: ${order.notes}`);
-  addRule();
-  addText(`Subtotal: ${currency(order.subtotal_cents)}`);
-  if (order.fulfillment === 'delivery') {
-    addText(order.delivery_fee_cents == null ? 'Frete: a combinar' : `Frete combinado: ${currency(order.delivery_fee_cents)}`);
-    if (order.delivery_fee_cents != null) {
-      addText(`TOTAL: ${currency(order.subtotal_cents + order.delivery_fee_cents)}`, { size: 10, bold: true });
-    }
-  } else {
-    addText(`TOTAL: ${currency(order.subtotal_cents)}`, { size: 10, bold: true });
-  }
-  lines.push({ spacer: true, height: 10 });
+  addRule(0.5, true);
+  addRow('Subtotal', currency(order.subtotal_cents));
+  if (isDelivery) addRow('Frete', hasFee ? currency(order.delivery_fee_cents) : 'a combinar');
+  addRule(2);
+  const totalCents = order.subtotal_cents + (hasFee ? order.delivery_fee_cents : 0);
+  addRow(isDelivery && !hasFee ? 'TOTAL (sem frete)' : 'TOTAL', currency(totalCents), { size: 13, bold: true });
+
+  // Rodapé.
+  addSpacer(12);
+  addText('Obrigado pela preferência!', { size: 9, bold: true, centered: true });
+  addSpacer(8);
   addText(RECEIPT_FOOTER, { size: 6, centered: true });
 
   const pageHeight = Math.max(160, 28 + lines.reduce((total, line) => total + line.height, 0));
   const content = [];
+  const textOp = (font, size, x, y, text) =>
+    `BT /${font} ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm <${receiptTextHex(text)}> Tj ET`;
   let y = pageHeight - 16;
   for (const line of lines) {
     y -= line.height;
     if (line.rule) {
       const ruleY = y + 3;
-      content.push(`q ${line.weight} w ${margin} ${ruleY.toFixed(2)} m ${pageWidth - margin} ${ruleY.toFixed(2)} l S Q`);
+      const dash = line.dashed ? '[2 2] 0 d ' : '';
+      content.push(`q ${line.weight} w ${dash}${margin} ${ruleY.toFixed(2)} m ${pageWidth - margin} ${ruleY.toFixed(2)} l S Q`);
+      continue;
+    }
+    if (line.bar) {
+      const barHeight = line.size + 6;
+      content.push(`q 0 g ${margin} ${(y + 1).toFixed(2)} ${maxTextWidth.toFixed(2)} ${barHeight.toFixed(2)} re f Q`);
+      const x = (pageWidth - textWidth(line.text, line.size, true)) / 2;
+      content.push(`q 1 g ${textOp('F2', line.size, x, y + 1 + (barHeight - line.size * 0.72) / 2, line.text)} Q`);
       continue;
     }
     if (line.spacer || !line.text) continue;
     const font = line.mono ? 'F3' : line.bold ? 'F2' : 'F1';
-    const x = line.mono ? line.x : line.centered ? (pageWidth - receiptTextWidth(line.text, line.size)) / 2 : margin;
-    content.push(`BT /${font} ${line.size} Tf 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm <${receiptTextHex(line.text)}> Tj ET`);
+    const x = line.mono ? line.x
+      : line.centered ? (pageWidth - textWidth(line.text, line.size, line.bold)) / 2
+        : margin;
+    content.push(textOp(font, line.size, x, y, line.text));
+    if (line.right) {
+      const rightX = pageWidth - margin - textWidth(line.right, line.size, line.bold);
+      content.push(textOp(font, line.size, rightX, y, line.right));
+    }
   }
 
   const contentStream = content.join('\n');

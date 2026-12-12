@@ -1639,13 +1639,20 @@ test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet
   const logoLine = RECEIPT_LOGO.at(-1);
   const logoAt = pdf.indexOf(`/F3 7 Tf`);
   assert.ok(logoAt > 0 && pdf.includes(hex(logoLine)));
-  assert.ok(pdf.indexOf(hex('camutze solutions')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
+  assert.ok(pdf.indexOf(hex('camutze solutions')) > pdf.indexOf(hex('R$ 99,00')), 'credit comes after the total');
+  // Total em destaque à direita, rótulo e valor na mesma linha.
+  assert.match(pdf, new RegExp(`/F2 13 Tf [^<]*<${hex('TOTAL')}>`));
+  // Títulos em faixa preta com texto branco.
+  assert.match(pdf, /q 0 g [^\n]* re f Q/);
+  assert.match(pdf, new RegExp(`q 1 g BT /F2 9 Tf [^<]*<${hex('PEDIDO APROVADO')}>`));
+  assert.match(pdf, /\[2 2\] 0 d/, 'linha tracejada antes do subtotal');
   // Retirada: nome em destaque (15 pt, negrito) e telefone formatado.
   assert.match(pdf, new RegExp(`/F2 11 Tf [^<]*<${hex('RETIRADA NA LOJA')}>`));
   assert.match(pdf, new RegExp(`/F2 15 Tf [^<]*<${hex('ANA')}>`));
   assert.ok(pdf.includes(hex('Tel.: +55 (41) 99999-1234')));
   // 12:00 UTC = 09:00 em Brasília.
-  assert.ok(pdf.includes(hex('PEDIDO 1212090000')), 'order number in DDMMHHMMSS');
+  assert.ok(pdf.includes(hex('#1212090000')), 'order number in DDMMHHMMSS with #');
+  assert.match(pdf, new RegExp(`/F2 20 Tf [^<]*<${hex('#1212090000')}>`));
 
   // Entrega: nome e endereço grandes, entre linhas grossas, antes dos itens.
   const delivery = new TextDecoder().decode(createOrderReceiptPdf({
