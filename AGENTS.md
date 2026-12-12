@@ -74,6 +74,16 @@ Regra de cada etapa: decisões de produto confirmadas → testes (`npm test`) �
 - [ ] Imprimir um PDF real na impressora térmica de 80 mm e ajustar margens/fonte se necessário.
 - [ ] Cadastrar foto em todos os produtos; revisar ícones e cores das categorias (agora são o visual de quem não tem foto).
 
+### Etapa B2 — Tamanhos no cardápio (média, próxima de código)
+
+Em 12/12/2026 o catálogo oficial (207 produtos, 11 categorias, sem fotos) foi cadastrado com **um produto por tamanho** (ex.: “Bolo de Cenoura · Baby/Médio/Grande”), porque o cadastro aceita um único preço. Backup anterior: `~/backups-la-bolaria/d1-antes-cardapio-2026-12-12.sql` na máquina do desenvolvedor.
+
+- [ ] Migration: tabela `product_variants` (id, product_id, nome do tamanho, preço, disponível, posição); produto sem variante continua com preço único.
+- [ ] Painel: editar tamanhos e preços no formulário do produto; disponibilidade por tamanho.
+- [ ] Cardápio: um card por produto com seletor de tamanho; sacola e pedido guardam o tamanho (`items` JSON com `variantId` e nome do tamanho); Worker recalcula pelo preço da variante.
+- [ ] Converter os produtos “Nome · Tamanho” em produto + variantes (script SQL revisado, com backup antes) e incluir variantes no backup/importação ZIP.
+- [ ] Extras do cardápio impresso (café, copo, sacola, vela) ficaram fora por não terem preço; cadastrar quando houver valores.
+
 ### Etapa C — Dívida técnica (média, sem mudança de comportamento)
 
 - [ ] Dividir `cloudflare/worker.mjs` (~1.600 linhas) em módulos: `auth`, `catalog`, `units`, `orders`, `backup`, mantendo os testes atuais como rede de segurança.
