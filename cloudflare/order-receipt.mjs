@@ -238,7 +238,7 @@ export function createOrderReceiptPdf(order) {
   }
   addRule(0.5, true);
   addRow('Subtotal', currency(order.subtotal_cents));
-  if (isDelivery) addRow('Frete', hasFee ? currency(order.delivery_fee_cents) : 'a combinar');
+  if (isDelivery) addRow('Frete', !hasFee ? 'a combinar' : order.delivery_fee_cents === 0 ? 'GRÁTIS' : currency(order.delivery_fee_cents), { bold: hasFee && order.delivery_fee_cents === 0 });
   addRule(2);
   const totalCents = order.subtotal_cents + (hasFee ? order.delivery_fee_cents : 0);
   addRow(isDelivery && !hasFee ? 'TOTAL (sem frete)' : 'TOTAL', currency(totalCents), { size: 13, bold: true });

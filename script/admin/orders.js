@@ -27,9 +27,11 @@ function buildOrderApprovalMessage(order) {
     `💰 Subtotal: ${formatAdminCurrency(order.subtotalCents)}`,
   ];
   if (isDelivery) {
-    lines.push(hasFee
-      ? `🚚 Frete combinado: ${formatAdminCurrency(order.deliveryFeeCents)}`
-      : '🚚 Frete: a combinar com a loja.');
+    lines.push(!hasFee
+      ? '🚚 Frete: a combinar com a loja.'
+      : order.deliveryFeeCents === 0
+        ? '🚚 Frete: *grátis* 🎉'
+        : `🚚 Frete combinado: ${formatAdminCurrency(order.deliveryFeeCents)}`);
     if (hasFee) lines.push(`💵 *Total: ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}*`);
     lines.push('', `📍 Endereço de entrega: ${order.deliveryAddress}`);
   } else {
@@ -88,7 +90,8 @@ function renderOrders() {
     const deliveryFeeField = order.status === 'pending' && order.fulfillment === 'delivery'
       ? `<label class="block text-xs font-semibold">Frete combinado (R$)
            <input data-delivery-fee type="number" min="0" step="0.01" inputmode="decimal" required placeholder="Ex.: 8.00" class="mt-1 w-full rounded-lg border border-bolaria-sage/40 bg-white px-3 py-2 text-sm font-normal" />
-         </label>`
+         </label>
+         <button type="button" data-order-action="approve" data-free-delivery="true" data-order-id="${escapeAdminHtml(order.id)}" class="w-full rounded-full border-2 border-bolaria-olive bg-bolaria-sageLight px-4 py-2 text-sm font-semibold text-bolaria-oliveDark hover:bg-bolaria-olive hover:text-white">🚚 Aprovar com frete grátis</button>`
       : '';
     const decisionButtons = order.status === 'pending'
       ? `<div class="flex flex-wrap gap-2">
@@ -120,7 +123,7 @@ function renderOrders() {
       ? `<p><span class="font-semibold">Entrega:</span> ${escapeAdminHtml(order.deliveryAddress)}</p>`
       : '<p><span class="font-semibold">Modalidade:</span> Retirada</p>';
     const fee = order.fulfillment === 'delivery' && order.deliveryFeeCents != null
-      ? `<p><span class="font-semibold">Frete combinado:</span> ${formatAdminCurrency(order.deliveryFeeCents)}</p>`
+      ? `<p><span class="font-semibold">Frete:</span> ${order.deliveryFeeCents === 0 ? 'grátis' : formatAdminCurrency(order.deliveryFeeCents)}</p>`
       : '';
     const total = order.fulfillment === 'delivery' && order.deliveryFeeCents != null
       ? `<p><span class="font-semibold">Total:</span> ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}</p>`
@@ -195,7 +198,7 @@ async function handleApprovalLink() {
   const number = orderNumberLabel(order);
   if (order.fulfillment === 'delivery') {
     highlightOrder(orderId)?.querySelector('[data-delivery-fee]')?.focus();
-    showFeedback(`Pedido ${number} é de entrega: informe o frete combinado e toque em Aprovar.`);
+    showFeedback(`Pedido ${number} é de entrega: informe o frete e toque em Aprovar, ou use “Aprovar com frete grátis”.`);
     return;
   }
   await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/approve`, {
@@ -231,7 +234,9 @@ async function performOrderAction(button) {
 
   let body = {};
   if (action === 'approve') {
-    if (order.fulfillment === 'delivery') {
+    if (order.fulfillment === 'delivery' && button.dataset.freeDelivery === 'true') {
+      body.deliveryFeeCents = 0;
+    } else if (order.fulfillment === 'delivery') {
       const rawFee = button.closest('[data-order-row]').querySelector('[data-delivery-fee]').value.trim();
       const amount = Number(rawFee);
       if (!/^\d+(?:\.\d{1,2})?$/.test(rawFee)
@@ -241,7 +246,7 @@ async function performOrderAction(button) {
       body.deliveryFeeCents = Math.round(amount * 100);
     }
     const feeConfirmation = order.fulfillment === 'delivery'
-      ? ` O frete combinado será ${formatAdminCurrency(body.deliveryFeeCents)}.`
+      ? (body.deliveryFeeCents === 0 ? ' O frete será grátis.' : ` O frete combinado será ${formatAdminCurrency(body.deliveryFeeCents)}.`)
       : '';
     if (!window.confirm(`Aprovar este pedido?${feeConfirmation}`)) return;
   } else if (action === 'reject') {

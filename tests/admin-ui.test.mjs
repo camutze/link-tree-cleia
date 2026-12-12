@@ -190,6 +190,19 @@ test('approval records the manually agreed delivery fee and prepares a customer 
   await assert.rejects(context.performOrderAction(invalidButton), /valor válido para o frete/);
   assert.equal(requests.length, 2);
 
+  // "Aprovar com frete grátis" manda frete 0 sem ler o campo.
+  vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
+  const freeButton = {
+    dataset: { orderId: order.id, orderAction: 'approve', freeDelivery: 'true' },
+    closest: () => ({ querySelector: () => ({ value: '' }) }),
+    disabled: false,
+  };
+  await context.performOrderAction(freeButton);
+  assert.match(context.confirmation, /frete será grátis/);
+  assert.deepEqual(JSON.parse(requests[2][1].body), { deliveryFeeCents: 0 });
+  assert.match(context.buildOrderApprovalMessage({ ...order, deliveryFeeCents: 0 }), /🚚 Frete: \*grátis\* 🎉\n💵 \*Total: R\$\s*50,00\*/);
+  requests.length = 2;
+
   // Se o PDF falhar, a aprovação continua valendo e o aviso explica o que fazer.
   vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
   context.adminRequest = async (path) => {
@@ -991,7 +1004,7 @@ test('approval link approves a pickup order only after the admin session is read
   await context.handleApprovalLink();
   assert.equal(requests.length, 2);
   assert.equal(rows.focused, true);
-  assert.match(feedback.at(-1), /frete combinado/);
+  assert.match(feedback.at(-1), /informe o frete.*frete grátis/);
 });
 
 test('selected size keeps its contrast on hover and the home logo links to the official site', () => {

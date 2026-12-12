@@ -1701,6 +1701,10 @@ test('delivery receipt has a full-width QR code with a destination-only Maps rou
   assert.ok(delivery.includes(hex('APONTE A C')));
   assert.match(delivery, /q 0 g (?:[\d.]+ [\d.]+ [\d.]+ [\d.]+ re ){20,}f Q/);
   assert.ok(!pickup.includes(hex('APONTE A C')));
+  const free = new TextDecoder().decode(createOrderReceiptPdf({
+    ...base, fulfillment: 'delivery', delivery_address: 'Rua XV, 10', delivery_fee_cents: 0,
+  }));
+  assert.match(free, new RegExp(`/F2 9 Tf [^<]*<${hex('GRÁTIS')}>`));
 });
 
 test('admin can delete a store without orders and gets 409 when orders exist', async () => {
