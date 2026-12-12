@@ -28,7 +28,10 @@ Depende da loja; não bloqueia as outras etapas.
 
 - [ ] Fazer um pedido real com dois tamanhos do mesmo bolo e conferir sacola, mensagem do WhatsApp e painel (o item aparece como “Produto · Tamanho”). Rejeitar o pedido de teste depois.
 - [ ] Testar o link “Para a loja aprovar” da mensagem: com login Google, um pedido de retirada deve ser aprovado na hora; um de entrega deve abrir o pedido pedindo o frete.
-- [ ] Gerar e imprimir um PDF real na impressora térmica de 80 mm; ajustar margens/fonte em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) se necessário.
+- [ ] Gerar e imprimir um PDF real na impressora térmica de 80 mm; ajustar margens/fonte em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) se necessário. Conferir se as faixas pretas saem bem e se o **QR code da rota** é lido pelo celular do motoboy.
+- [ ] Conferir os **emojis** das mensagens no WhatsApp do celular e no WhatsApp Web/Desktop (links trocados para `api.whatsapp.com`). Se ainda aparecer “�”, trocar por símbolos simples.
+- [ ] Conferir no painel logado: faixa flutuante de avisos, três abas e botão “Aprovar com frete grátis”.
+- [ ] Primeiro “Fechar caixa” com a limpeza: o CSV vai incluir também os 7 pedidos fechados antes da mudança; conferir se o CSV abre certo no Excel e se o banco ficou só com os pendentes.
 - [ ] Cadastrar foto em todos os produtos e revisar ícones/cores das categorias (são o visual de quem não tem foto).
 - [ ] Cadastrar os extras do cardápio impresso (café, copo, sacola, vela) quando a loja passar os preços.
 - [ ] (Opcional) Apagar no R2 as 2 fotos órfãs de produtos de teste já excluídos.
@@ -60,7 +63,7 @@ Ideia da loja: uma aba **Motoboys** para cadastrar nome e WhatsApp de cada motob
 3. [ ] Aprovação de entrega: junto do frete combinado, um seletor “Motoboy”, com os ativos da loja e a opção “Definir depois”. Vale também para o link de aprovação da mensagem, que hoje já abre o pedido pedindo o frete. O Worker valida se o motoboy existe e está ativo.
 4. [ ] No pedido aprovado:
    - o nome do motoboy aparece no cartão e no PDF;
-   - um botão **“Enviar para o motoboy”** abre `wa.me/<motoboy>` com nome e telefone do cliente, endereço, link de rota (já gerado hoje) e valor a cobrar (total com frete).
+   - um botão **“Enviar para o motoboy”** abre `api.whatsapp.com/send?phone=<motoboy>` (não `wa.me`, que estraga emojis) com nome e telefone do cliente, endereço, link de rota (já gerado hoje) e valor a cobrar (total com frete).
 5. [ ] **Rotas (fase 2):** visão “Entregas do dia por motoboy”, com a lista e um link **gratuito** do Google Maps com várias paradas (`/maps/dir/?api=1&origin=…&destination=…&waypoints=a|b|c`, até ~9 paradas pelo link).
    - A ordem das paradas é definida arrastando a lista no painel.
    - Otimizar a ordem automaticamente exigiria a API paga de rotas do Google, o que vai contra a regra de não usar chaves pagas de Maps. Fica fora, salvo decisão explícita.
