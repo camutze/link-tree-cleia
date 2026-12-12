@@ -427,7 +427,19 @@ test('WhatsApp order message includes manual freight note and route without requ
   assert.match(message, /Rua de destino, 123/);
   assert.ok(message.includes(routeUrl));
   assert.doesNotMatch(message, /WhatsApp para contato|12 km|Distância pela rota/);
-  assert.ok(message.includes('Para a loja aprovar (requer login): https://cleia.example/pages/admin?aprovar=12345678-abcd'));
+  assert.ok(message.endsWith('✅ *Vendedor, clique para aprovar:*\nhttps://cleia.example/pages/admin?aprovar=12345678-abcd'));
+});
+
+test('WhatsApp field accepts only digits and formats them as a Brazilian phone', () => {
+  const context = loadScript('../script/cardapio.js', { URLSearchParams, window: { location: { search: '' } } });
+  assert.equal(context.formatPhoneInput('41abc9'), '(41) 9');
+  assert.equal(context.formatPhoneInput('4133334444'), '(41) 3333-4444');
+  assert.equal(context.formatPhoneInput('41999991234'), '(41) 99999-1234');
+  assert.equal(context.formatPhoneInput('+55 41 99999-1234'), '(41) 99999-1234');
+  assert.equal(context.formatPhoneInput('419999912345678'), '(41) 99999-1234');
+  assert.equal(context.formatPhoneInput(''), '');
+  const html = readFileSync(new URL('../pages/cardapio.html', import.meta.url), 'utf8');
+  assert.match(html, /id="customer-phone"[^>]*maxlength="15"[^>]*inputmode="numeric"/);
 });
 
 test('store landing starts Google sign-in directly and labels the store list', () => {

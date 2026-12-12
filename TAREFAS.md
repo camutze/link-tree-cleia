@@ -18,6 +18,13 @@ Legenda de tamanho: **P** = horas, **M** = um dia, **G** = vários dias.
 
 Pedidos diretos da Cleia, com a causa já investigada. Itens de **cardápio/checkout** afetam clientes: priorize-os.
 
+### Feito no código, aguardando publicação
+
+- [x] Campo WhatsApp aceita só números, no máximo DDD + 9 dígitos, e formata enquanto digita: `(41) 99999-9999` (`formatPhoneInput` em [script/cardapio.js](./script/cardapio.js)).
+- [x] Mensagem do pedido termina com “✅ *Vendedor, clique para aprovar:*” e o link na linha de baixo.
+- [x] PDF da impressora com a logo La Bolaria em arte ASCII (Courier, `RECEIPT_LOGO` em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), WhatsApp formatado e “camutze dev” discreto no fim.
+- [ ] Publicar (sem migration) e conferir um PDF real na impressora térmica.
+
 ### Checkout e cardápio (bugs)
 
 - [ ] **Nome e WhatsApp somem ao escolher Entrega.** Causa: o rodapé da sacola (`#bag-footer` em [pages/cardapio.html](./pages/cardapio.html)) tem `max-h-[52vh] overflow-y-auto`; com os campos de endereço, Nome/WhatsApp ficam fora da área visível e parecem ter sumido. Corrigir o layout da gaveta para que o formulário inteiro fique acessível (ex.: lista de itens e formulário rolando juntos, ou rodapé sem altura máxima e só o botão Enviar fixo). Conferir no celular (≈390×800).

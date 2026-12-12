@@ -1,4 +1,5 @@
 // Lojas: slugs, links personalizados e origem de entrega.
+import { invalidateMenuCache } from './catalog.mjs';
 import { isHttpsUrl, readJson, responseJson } from './http.mjs';
 
 export const RESERVED_UNIT_SLUGS = new Set([
@@ -48,6 +49,7 @@ export async function handleUnitsAdmin(request, env, url, origin) {
       'INSERT INTO units (id, name, position, slug) VALUES (?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM units), ?) ON CONFLICT(slug) DO NOTHING RETURNING id, slug',
     ).bind(id, body.nome.trim(), body.slug).first();
     if (!created) return responseJson({ error: 'Esse endereço já está sendo usado por outra loja.' }, 409, origin);
+    await invalidateMenuCache(url.origin);
     return responseJson({ id: created.id, slug: created.slug }, 201, origin);
   }
 
@@ -108,6 +110,7 @@ export async function handleUnitsAdmin(request, env, url, origin) {
       )
       .run();
     if (!result.meta?.changes) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
+    await invalidateMenuCache(url.origin);
     return responseJson({ ok: true }, 200, origin);
   }
 

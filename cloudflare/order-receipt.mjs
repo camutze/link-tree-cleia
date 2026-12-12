@@ -1,5 +1,5 @@
 // PDF térmico compacto (80 mm) para pedidos aprovados.
-// Gera um PDF 1.4 mínimo com as fontes padrão Helvetica, sem dependências externas.
+// Gera um PDF 1.4 mínimo com as fontes padrão Helvetica e Courier (logo ASCII), sem dependências externas.
 
 const HELVETICA_WIDTH_UNITS = new Map(Object.entries({
   ' ': 278, '!': 278, '"': 355, '#': 556, $: 556, '%': 889, '&': 667, "'": 191,
@@ -27,6 +27,28 @@ const WIN_ANSI_SPECIAL_BYTES = new Map([
   ['˜', 152], ['™', 153], ['š', 154], ['›', 155], ['œ', 156],
   ['ž', 158], ['Ÿ', 159],
 ]);
+
+// Logo em arte ASCII (Courier, largura fixa). Até 42 colunas cabem na bobina de 80 mm.
+export const RECEIPT_LOGO = [
+  '                 )   )   )',
+  '                (_) (_) (_)',
+  '                 |   |   |',
+  '              .--+---+---+--.',
+  '             (~~~~~~~~~~~~~~~)',
+  '             |  * * * * * *  |',
+  '             (~~~~~~~~~~~~~~~)',
+  '             \'---------------\'',
+  '',
+  '               _       _',
+  '              | |     /_\\',
+  '              | |__  / _ \\',
+  '              |____|/_/ \\_\\',
+  ' ___   ___   _       _    ___  ___    _',
+  '| _ ) / _ \\ | |     /_\\  | _ \\|_ _|  /_\\',
+  '| _ \\| (_) || |__  / _ \\ |   / | |  / _ \\',
+  '|___/ \\___/ |____|/_/ \\_\\|_|_\\|___|/_/ \\_\\',
+];
+const RECEIPT_FOOTER = 'camutze dev';
 
 function receiptTextWidth(text, fontSize) {
   let units = 0;
@@ -83,6 +105,12 @@ function receiptTextHex(text) {
   return bytes.join('').toUpperCase();
 }
 
+function formatReceiptPhone(phone) {
+  const digits = String(phone).replace(/\D/g, '');
+  const match = digits.match(/^55(\d{2})(\d{4,5})(\d{4})$/);
+  return match ? `+55 (${match[1]}) ${match[2]}-${match[3]}` : phone;
+}
+
 function formatReceiptDate(timestamp) {
   return new Date(timestamp).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
@@ -102,15 +130,21 @@ export function createOrderReceiptPdf(order) {
     }
   };
   const addRule = () => lines.push({ rule: true, height: 11 });
+  const addLogo = (size = 7) => {
+    const columns = Math.max(...RECEIPT_LOGO.map((line) => line.length));
+    const x = (pageWidth - columns * 0.6 * size) / 2; // Courier: 600/1000 por caractere.
+    for (const line of RECEIPT_LOGO) lines.push({ text: line, size, mono: true, x, height: size + 0.5 });
+    lines.push({ spacer: true, height: 6 });
+  };
   const currency = (cents) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 
-  addText('LA BOLARIA', { size: 12, bold: true, centered: true });
+  addLogo();
   addText(`PEDIDO #${order.id.slice(0, 8).toUpperCase()}`, { size: 10, bold: true, centered: true });
   addText('PEDIDO APROVADO', { bold: true, centered: true });
   addRule();
   addText(`Loja: ${order.unit_name}`, { bold: true });
   addText(`Cliente: ${order.customer_name}`);
-  if (order.customer_phone) addText(`WhatsApp: ${order.customer_phone}`);
+  if (order.customer_phone) addText(`WhatsApp: ${formatReceiptPhone(order.customer_phone)}`);
   addText(`Criado em: ${formatReceiptDate(order.created_at)}`);
   addText(`Aprovado em: ${formatReceiptDate(order.status_updated_at)}`);
   addText(order.fulfillment === 'delivery' ? 'Modalidade: Entrega' : 'Modalidade: Retirada');
@@ -131,6 +165,8 @@ export function createOrderReceiptPdf(order) {
   } else {
     addText(`TOTAL: ${currency(order.subtotal_cents)}`, { size: 10, bold: true });
   }
+  lines.push({ spacer: true, height: 10 });
+  addText(RECEIPT_FOOTER, { size: 6, centered: true });
 
   const pageHeight = Math.max(160, 28 + lines.reduce((total, line) => total + line.height, 0));
   const content = [];
@@ -142,8 +178,9 @@ export function createOrderReceiptPdf(order) {
       content.push(`q 0.5 w ${margin} ${ruleY.toFixed(2)} m ${pageWidth - margin} ${ruleY.toFixed(2)} l S Q`);
       continue;
     }
-    const font = line.bold ? 'F2' : 'F1';
-    const x = line.centered ? (pageWidth - receiptTextWidth(line.text, line.size)) / 2 : margin;
+    if (line.spacer || !line.text) continue;
+    const font = line.mono ? 'F3' : line.bold ? 'F2' : 'F1';
+    const x = line.mono ? line.x : line.centered ? (pageWidth - receiptTextWidth(line.text, line.size)) / 2 : margin;
     content.push(`BT /${font} ${line.size} Tf 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm <${receiptTextHex(line.text)}> Tj ET`);
   }
 
@@ -152,10 +189,11 @@ export function createOrderReceiptPdf(order) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight.toFixed(2)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight.toFixed(2)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 7 0 R >> >> /Contents 6 0 R >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
     `<< /Length ${streamLength} >>\nstream\n${contentStream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
   ];
   // O conteúdo é ASCII (texto em hex), então o tamanho da string coincide com os bytes.
   let pdf = '%PDF-1.4\n';

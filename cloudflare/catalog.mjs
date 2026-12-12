@@ -5,6 +5,65 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const MAX_PRODUCT_VARIANTS = 10;
 
+const MENU_CACHE_CONTROL = 'public, max-age=0, s-maxage=60';
+
+function defaultCache() {
+  return typeof caches === 'undefined' ? null : caches.default || null;
+}
+
+function menuCacheKey(apiOrigin) {
+  return new Request(new URL('/api/menu', apiOrigin).toString(), { method: 'GET' });
+}
+
+/** Remove o cardápio em cache no POP atual após alterações de catálogo ou lojas. */
+export async function invalidateMenuCache(apiOrigin) {
+  const cache = defaultCache();
+  if (!cache) return;
+  try {
+    await cache.delete(menuCacheKey(apiOrigin));
+  } catch (error) {
+    console.warn('Cloudflare menu cache invalidation failed.', error);
+  }
+}
+
+/** Responde `/api/menu` usando o cache de borda para visitantes e leitura direta para o painel. */
+export async function menuResponse(request, env, apiOrigin, origin, ctx) {
+  if (request.headers.has('Authorization')) {
+    return responseJson(await getMenu(env, apiOrigin), 200, origin, { 'Cache-Control': 'no-store' });
+  }
+
+  const cache = defaultCache();
+  const cacheKey = menuCacheKey(apiOrigin);
+  if (cache) {
+    try {
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const headers = new Headers(cached.headers);
+        addCorsHeaders(headers, origin);
+        return new Response(cached.body, { status: cached.status, headers });
+      }
+    } catch (error) {
+      console.warn('Cloudflare menu cache read failed; reading from D1.', error);
+    }
+  }
+
+  const payload = JSON.stringify(await getMenu(env, apiOrigin));
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': MENU_CACHE_CONTROL,
+  });
+  if (cache) {
+    const cachePut = cache.put(cacheKey, new Response(payload, { status: 200, headers: new Headers(headers) }))
+      .catch((error) => {
+        console.warn('Cloudflare menu cache write failed; menu was served from D1.', error);
+      });
+    if (ctx?.waitUntil) ctx.waitUntil(cachePut);
+    else await cachePut;
+  }
+  addCorsHeaders(headers, origin);
+  return new Response(payload, { status: 200, headers });
+}
+
 function parseTags(value) {
   if (!Array.isArray(value)) return [];
   return value
@@ -215,6 +274,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
       /^#[0-9a-f]{6}$/i.test(body.cor) ? body.cor : '#688048',
       String(body.descricao || '').slice(0, 300),
     ).run();
+    await invalidateMenuCache(url.origin);
     return responseJson({ id }, 201, origin);
   }
 
@@ -242,6 +302,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
       ),
       ...insertVariantStatements(env, id, variants),
     ]);
+    await invalidateMenuCache(url.origin);
     return responseJson({ id }, 201, origin);
   }
 
@@ -255,6 +316,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
       'UPDATE products SET available = ? WHERE id = ?',
     ).bind(body.available ? 1 : 0, productAvailabilityMatch[1]).run();
     if (!result.meta?.changes) return responseJson({ error: 'Produto não encontrado.' }, 404, origin);
+    await invalidateMenuCache(url.origin);
     return responseJson({ ok: true, available: body.available }, 200, origin);
   }
 
@@ -291,6 +353,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
       ...insertVariantStatements(env, productMatch[1], variants),
     ]);
     if (current.image_key && current.image_key !== body.imageKey) await env.IMAGES.delete(current.image_key);
+    await invalidateMenuCache(url.origin);
     return responseJson({ ok: true }, 200, origin);
   }
 
@@ -299,6 +362,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     if (!current) return responseJson({ error: 'Produto não encontrado.' }, 404, origin);
     await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(productMatch[1]).run();
     if (current.image_key) await env.IMAGES.delete(current.image_key);
+    await invalidateMenuCache(url.origin);
     return responseJson({ ok: true }, 200, origin);
   }
 
@@ -335,6 +399,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
       categoryMatch[1],
     ).run();
     if (!result.meta?.changes) return responseJson({ error: 'Categoria não encontrada.' }, 404, origin);
+    await invalidateMenuCache(url.origin);
     return responseJson({ ok: true }, 200, origin);
   }
 
@@ -343,6 +408,7 @@ export async function handleCatalogAdmin(request, env, url, origin) {
     if (used?.count) return responseJson({ error: 'Mova ou remova os produtos desta categoria antes de excluí-la.' }, 409, origin);
     const result = await env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(categoryMatch[1]).run();
     if (!result.meta?.changes) return responseJson({ error: 'Categoria não encontrada.' }, 404, origin);
+    await invalidateMenuCache(url.origin);
     return responseJson({ ok: true }, 200, origin);
   }
 

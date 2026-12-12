@@ -535,7 +535,9 @@ function buildWhatsAppUrl(order) {
     '',
     'Este pedido foi registrado como pendente. Por favor, confirme a disponibilidade e combine os próximos passos do pedido. 😊',
     '',
-    `Para a loja aprovar (requer login): ${orderApprovalUrl(order.id)}`,
+    '──────────',
+    '✅ *Vendedor, clique para aprovar:*',
+    orderApprovalUrl(order.id),
   ].join('\n');
   return `https://wa.me/${unit.whatsapp}?text=${encodeURIComponent(msg)}`;
 }
@@ -640,6 +642,9 @@ function bindEvents() {
     if (e.key === 'Escape' && $('#drawer').dataset.open === 'true') closeBag();
   });
 
+  $('#customer-phone').addEventListener('input', (event) => {
+    event.target.value = formatPhoneInput(event.target.value);
+  });
   $('#bag-clear').addEventListener('click', () => {
     const ids = Object.keys(state.sacola);
     state.sacola = {};
@@ -653,6 +658,20 @@ function bindEvents() {
   });
 }
 
+/** Máscara do WhatsApp: só números, DDD + 8 ou 9 dígitos, no formato (41) 99999-9999. */
+function formatPhoneInput(value) {
+  let digits = String(value).replace(/\D/g, '');
+  if (digits.length > 11 && digits.startsWith('55')) digits = digits.slice(2);
+  digits = digits.slice(0, 11);
+  if (!digits) return '';
+  const ddd = digits.slice(0, 2);
+  const rest = digits.slice(2);
+  if (!rest) return `(${ddd}`;
+  if (rest.length <= 4) return `(${ddd}) ${rest}`;
+  const split = rest.length === 9 ? 5 : 4;
+  return `(${ddd}) ${rest.slice(0, split)}-${rest.slice(split)}`;
+}
+
 async function submitOrder() {
   if (orderSubmitting || !bagCount() || !unidadeAtiva().whatsapp) return;
   const fulfillment = selectedFulfillment();
@@ -662,12 +681,9 @@ async function submitOrder() {
     $('#customer-name').reportValidity();
     throw new Error('Informe seu nome para registrar o pedido.');
   }
-  const phoneDigits = customerPhone.replace(/\D/g, '');
-  const normalizedPhone = phoneDigits.length === 10 || phoneDigits.length === 11
-    ? `55${phoneDigits}`
-    : phoneDigits;
-  if (customerPhone && !/^[1-9]\d{9,14}$/.test(normalizedPhone)) {
-    throw new Error('Informe um número de WhatsApp válido ou deixe o campo em branco.');
+  if (customerPhone && !/^[1-9]\d\d{8,9}$/.test(customerPhone.replace(/\D/g, ''))) {
+    $('#customer-phone').focus();
+    throw new Error('Informe o WhatsApp com DDD, ex.: (41) 99999-9999, ou deixe o campo em branco.');
   }
   if (fulfillment === 'delivery' && !$('#delivery-address').value.trim()) {
     $('#delivery-address').reportValidity();

@@ -6,7 +6,18 @@ workers_dev = true
 [assets]
 directory = "."
 binding = "ASSETS"
-run_worker_first = ["/*"]
+run_worker_first = [
+  "/*",
+  "!/css/*",
+  "!/script/*",
+  "!/src/*",
+  "!/pages/*",
+  "!/linktree*",
+  "!/favicon*",
+  "!/icon-192.png",
+  "!/apple-touch-icon.png",
+  "!/index*",
+]
 
 [[d1_databases]]
 binding = "DB"

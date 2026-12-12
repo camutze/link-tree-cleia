@@ -5,7 +5,7 @@ import {
   MAX_BACKUP_ARCHIVE_BYTES,
   readBackupZip,
 } from './backup-archive.mjs';
-import { validCategoryId } from './catalog.mjs';
+import { invalidateMenuCache, validCategoryId } from './catalog.mjs';
 import { addCorsHeaders, isHttpsUrl, readJson, readLimitedBody, responseJson } from './http.mjs';
 import { MAX_ORDER_ITEM_NAME, MAX_ORDER_ITEMS } from './orders.mjs';
 import { validateCustomLinks, validUnitSlug } from './units.mjs';
@@ -384,6 +384,7 @@ export async function handleBackupAdmin(request, env, url, origin) {
       if (validationError) return responseJson({ error: validationError }, 400, origin);
       const imported = await replaceBackup(env, archive.backup, archive.stagedImages);
       keepImages = true;
+      await invalidateMenuCache(url.origin);
       return responseJson({ ok: true, imported }, 200, origin);
     } catch (error) {
       if (error instanceof BackupArchiveError) return responseJson({ error: error.message }, error.status, origin);
@@ -477,6 +478,7 @@ export async function handleBackupAdmin(request, env, url, origin) {
     try {
       const imported = await replaceBackup(env, backup, archive?.stagedImages);
       keepImages = true;
+      await invalidateMenuCache(url.origin);
       return responseJson({ ok: true, imported }, 200, origin);
     } finally {
       if (archive) await archive.cleanup(keepImages);

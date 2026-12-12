@@ -1462,3 +1462,27 @@ test('public media requests read the matching object from R2', async () => {
   assert.equal(response.headers.get('Content-Type'), 'image/webp');
   assert.equal(await response.text(), 'image-bytes');
 });
+
+test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet credit', async () => {
+  const { createOrderReceiptPdf, RECEIPT_LOGO } = await import('../cloudflare/order-receipt.mjs');
+  const hex = (text) => [...text].map((character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
+  const pdf = new TextDecoder().decode(createOrderReceiptPdf({
+    id: '72f7769b-aaaa-4bbb-8ccc-000000000000',
+    unit_name: 'Loja',
+    customer_name: 'Ana',
+    customer_phone: '5541999991234',
+    created_at: Date.UTC(2026, 11, 12, 12),
+    status_updated_at: Date.UTC(2026, 11, 12, 13),
+    fulfillment: 'pickup',
+    items: [{ quantity: 1, name: 'Bolo · Grande', lineTotalCents: 9900 }],
+    notes: '',
+    subtotal_cents: 9900,
+  }));
+  assert.ok(Math.max(...RECEIPT_LOGO.map((line) => line.length)) <= 42, 'logo must fit 80 mm at 7 pt Courier');
+  assert.match(pdf, /\/BaseFont \/Courier /);
+  const logoLine = RECEIPT_LOGO.at(-1);
+  const logoAt = pdf.indexOf(`/F3 7 Tf`);
+  assert.ok(logoAt > 0 && pdf.includes(hex(logoLine)));
+  assert.ok(pdf.indexOf(hex('camutze dev')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
+  assert.ok(pdf.includes(hex('WhatsApp: +55 (41) 99999-1234')));
+});

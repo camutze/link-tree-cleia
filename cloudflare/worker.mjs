@@ -8,7 +8,7 @@ import {
   sessionSecret,
 } from './auth.mjs';
 import { handleBackupAdmin } from './backup.mjs';
-import { getMenu, handleCatalogAdmin, imageResponse } from './catalog.mjs';
+import { handleCatalogAdmin, imageResponse, menuResponse } from './catalog.mjs';
 import { addCorsHeaders, allowedOrigin, responseJson } from './http.mjs';
 import { handleCreateOrder, handleOrderReceipt, handleOrdersAdmin } from './orders.mjs';
 import { handleUnitsAdmin, RESERVED_UNIT_SLUGS } from './units.mjs';
@@ -51,7 +51,7 @@ export default {
       }
 
       if (url.pathname === '/api/menu' && request.method === 'GET') {
-        return responseJson(await getMenu(env, url.origin), 200, origin);
+        return await menuResponse(request, env, url.origin, origin, ctx);
       }
 
       if (url.pathname === '/api/orders' && request.method === 'POST') {
