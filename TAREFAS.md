@@ -14,33 +14,16 @@ Atualizada em 12/12/2026.
 
 Legenda de tamanho: **P** = horas, **M** = um dia, **G** = vários dias.
 
-## 0. Pedidos da loja em 12/12/2026 (fazer primeiro)
+## 1. Pendências rápidas (P, quase sem código)
 
-Pedidos diretos da Cleia que ainda dependem de uma resposta dela.
-
-### A confirmar com a Cleia antes de codar
-
-- [ ] **Botão de pedido agendado + Google Agenda.** Planejado em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md) (etapa 2 abaixo). Começar pelas decisões da seção 1 do plano.
-
-## 1. Validação com a loja (P, quase sem código)
-
-Depende da loja; não bloqueia as outras etapas.
-
-- [ ] Fazer um pedido real com dois tamanhos do mesmo bolo e conferir sacola, mensagem do WhatsApp e painel (o item aparece como “Produto · Tamanho”). Rejeitar o pedido de teste depois.
-- [ ] Testar o link “Para a loja aprovar” da mensagem: com login Google, um pedido de retirada deve ser aprovado na hora; um de entrega deve abrir o pedido pedindo o frete.
-- [ ] Gerar e imprimir um PDF real na impressora térmica de 80 mm; ajustar margens/fonte em [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs) se necessário. Conferir se as faixas pretas saem bem e se o **QR code da rota** é lido pelo celular do motoboy.
-- [ ] Conferir os **emojis** das mensagens no WhatsApp do celular e no WhatsApp Web/Desktop (links trocados para `api.whatsapp.com`). Se ainda aparecer “�”, trocar por símbolos simples.
-- [ ] Conferir no painel logado: faixa flutuante de avisos, três abas e botão “Aprovar com frete grátis”.
-- [ ] Primeiro “Fechar caixa” com a limpeza: o CSV vai incluir também os 7 pedidos fechados antes da mudança; conferir se o CSV abre certo no Excel e se o banco ficou só com os pendentes.
-- [ ] Cadastrar foto em todos os produtos e revisar ícones/cores das categorias (são o visual de quem não tem foto).
-- [ ] Cadastrar os extras do cardápio impresso (café, copo, sacola, vela) quando a loja passar os preços.
-- [ ] (Opcional) Apagar no R2 as 2 fotos órfãs de produtos de teste já excluídos.
+- [ ] Primeiro “Fechar caixa” com a limpeza: o CSV vai incluir também os 8 pedidos fechados antes da mudança; conferir se o CSV abre certo no Excel e se o banco ficou só com os pendentes.
+- [ ] Cadastrar foto nos produtos (115 de 116 estão sem foto) e revisar ícones/cores das categorias (são o visual de quem não tem foto).
 
 ## 2. Encomendas agendadas e Google Agenda (G)
 
 Plano completo, com decisões sugeridas, modelo de dados, API, telas, fases e testes: [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md).
 
-1. [ ] Fase 0 — Cleia confirma as decisões da seção 1 do plano.
+1. [ ] Fase 0 — Cleia confirma as decisões da seção 1 do plano (**fazer primeiro**: bloqueia as outras fases).
 2. [ ] Fase 1 — Migration 0014, regras de data/faixa/vaga no Worker, API e backup v3.
 3. [ ] Fase 2 — Cardápio: bloco “Para quando?” (o quanto antes / agendar).
 4. [ ] Fase 3 — Painel: aba Agendados, agenda da loja, produtos sob encomenda, PDF, CSV e fechamento.
@@ -69,13 +52,11 @@ Ideia da loja: uma aba **Motoboys** para cadastrar nome e WhatsApp de cada motob
    - Otimizar a ordem automaticamente exigiria a API paga de rotas do Google, o que vai contra a regra de não usar chaves pagas de Maps. Fica fora, salvo decisão explícita.
    - Se os agendamentos ([PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md)) já existirem, agrupar as entregas por faixa de horário.
 
-## 4. Domínio próprio (bloqueada até a compra)
-
-- [ ] Depois da compra: zona e Custom Domain na Cloudflare, `ALLOWED_ORIGINS` no `wrangler.toml`, origem autorizada no OAuth do Google (e o redirect do Google Agenda, fase 5 do plano), testar `/`, `/<slug>`, `/pages/admin`, `/api/menu`. Manter `cleia.camutze.com` funcionando na transição.
-
 ## Concluído
 
 Conferido em produção, do mais recente para o mais antigo.
+
+- [x] **12/12/2026 — Validações e descartes (confirmado pelo usuário).** Testados pela loja: pedido com dois tamanhos, link “Para a loja aprovar”, PDF e QR code na térmica de 80 mm, emojis no WhatsApp e painel logado (avisos, abas, frete grátis). Descartados da lista: extras do cardápio impresso (café, copo, sacola, vela), apagar fotos órfãs no R2, logo dinâmica/bolinhas que fogem do mouse e domínio próprio.
 
 - [x] **12/12/2026 — Pesquisa de produtos no painel (publicado).** Campo de busca (sem acentos, todas as palavras, inclusive tamanho, etiqueta e categoria) e filtro por categoria acima da lista; Enter com um único resultado abre a edição. Linhas da lista não espremem mais o nome no celular.
 - [x] **12/12/2026 — Fechar caixa apaga os pedidos do banco (publicado; decisão do usuário).** Depois de baixar o CSV, o painel chama `POST /api/admin/orders/purge` e os pedidos daquele fechamento são apagados do D1. Se a limpeza falhar, eles entram de novo no próximo fechamento (nada é apagado sem ter ido para um CSV). Os pedidos fechados antes desta mudança são incluídos e limpos no próximo fechamento.
