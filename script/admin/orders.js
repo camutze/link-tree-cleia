@@ -21,6 +21,7 @@ function buildOrderApprovalMessage(order) {
     '',
     `✅ Seu pedido *${orderNumberLabel(order)}* da *La Bolaria ${order.unitName}* foi *aprovado*!`,
     '',
+    ...(order.scheduledLabel ? [`📅 Agendado para: *${order.scheduledLabel}*`, ''] : []),
     '🛒 *Resumo do pedido*',
     ...order.items.map((item) => `• ${item.quantity}x ${item.name} — ${formatAdminCurrency(item.lineTotalCents)}`),
     '',
@@ -59,18 +60,70 @@ function orderDayLabel(timestamp, now = new Date()) {
   return date.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+/** Data de hoje em Brasília, AAAA-MM-DD (en-CA formata assim). */
+function brasiliaDateKey(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(now);
+}
+
+/** Título do dia na lista de agendados: "Hoje", "Amanhã" ou "sábado, 19/12/2026". */
+function scheduledDayLabel(date, now = new Date()) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+  if (!match) return 'Sem data';
+  const today = brasiliaDateKey(now);
+  const [year, month, day] = today.split('-').map(Number);
+  const tomorrow = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  if (date === today) return 'Hoje';
+  if (date === tomorrow) return 'Amanhã';
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+    .toLocaleDateString('pt-BR', { timeZone: 'UTC', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+const GOOGLE_CALENDAR_DATE = (date, hour) => `${date.replaceAll('-', '')}T${hour}0000`;
+
+/** Link "Adicionar ao Google Agenda" de um pedido agendado (sem configuração; o Google abre o evento pronto). */
+function googleCalendarUrl(order) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(order.scheduledDate || '') ? order.scheduledDate : '';
+  const slot = /^(\d{2})-(\d{2})$/.exec(order.scheduledSlot || '');
+  if (!date || !slot) return '';
+  const isDelivery = order.fulfillment === 'delivery';
+  const totalCents = order.subtotalCents + (isDelivery && order.deliveryFeeCents != null ? order.deliveryFeeCents : 0);
+  const receiptLink = adminState.receiptLinks[order.id];
+  const details = [
+    ...order.items.map((item) => `• ${item.quantity}x ${item.name} — ${formatAdminCurrency(item.lineTotalCents)}`),
+    '',
+    `Total: ${formatAdminCurrency(totalCents)}${isDelivery && order.deliveryFeeCents == null ? ' + frete' : ''}`,
+    `WhatsApp: ${order.customerPhone || 'não informado'}`,
+    ...(order.notes ? [`Observações: ${order.notes}`] : []),
+    ...(receiptLink ? ['', `PDF: ${receiptLink.url}`] : []),
+  ].join('\n');
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `🧁 Pedido #${orderNumberLabel(order)} · ${order.customerName}`,
+    dates: `${GOOGLE_CALENDAR_DATE(date, slot[1])}/${GOOGLE_CALENDAR_DATE(date, slot[2])}`,
+    ctz: 'America/Sao_Paulo',
+    details,
+    location: isDelivery ? order.deliveryAddress : `Retirada na loja ${order.unitName}`,
+  });
+  return `https://calendar.google.com/calendar/render?${params}`;
+}
+
 function renderOrders() {
   const list = admin$('#orders-list');
+  const scheduledView = adminState.orderView === 'scheduled';
   if (!adminState.orders.length) {
-    list.innerHTML = adminState.orderView === 'pending'
-      ? '<p class="rounded-2xl bg-bolaria-cream p-5 text-center text-sm text-bolaria-forest/70">Não há pedidos pendentes.</p>'
-      : '<p class="rounded-2xl bg-bolaria-cream p-5 text-center text-sm text-bolaria-forest/70">Ainda não há pedidos no histórico.</p>';
+    const empty = {
+      pending: 'Não há pedidos pendentes.',
+      scheduled: 'Não há pedidos agendados de hoje em diante.',
+    }[adminState.orderView] || 'Ainda não há pedidos no histórico.';
+    list.innerHTML = `<p class="rounded-2xl bg-bolaria-cream p-5 text-center text-sm text-bolaria-forest/70">${empty}</p>`;
     return;
   }
 
   let currentDay = '';
-  list.innerHTML = sortOrders(adminState.orders, adminState.orderSort).map((order) => {
-    const day = orderDayLabel(order.createdAt);
+  // Agendados chegam do Worker na ordem da agenda (data, faixa, chegada) e são agrupados pela data marcada.
+  const orders = scheduledView ? adminState.orders : sortOrders(adminState.orders, adminState.orderSort);
+  list.innerHTML = orders.map((order) => {
+    const day = scheduledView ? scheduledDayLabel(order.scheduledDate) : orderDayLabel(order.createdAt);
     const dayHeading = day !== currentDay
       ? `<h3 class="pt-2 text-sm font-semibold capitalize text-bolaria-forest/70">${escapeAdminHtml(day)}</h3>`
       : '';
@@ -119,6 +172,10 @@ function renderOrders() {
            <p class="mt-2 text-xs text-bolaria-forest/70">A mensagem abre como rascunho. Revise e envie manualmente; nada é enviado automaticamente.</p>
          </details>`
       : '';
+    const calendarUrl = order.status === 'approved' ? googleCalendarUrl(order) : '';
+    const calendarLink = calendarUrl
+      ? `<a href="${escapeAdminHtml(calendarUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">📅 Adicionar ao Google Agenda</a>`
+      : '';
     const delivery = order.fulfillment === 'delivery'
       ? `<p><span class="font-semibold">Entrega:</span> ${escapeAdminHtml(order.deliveryAddress)}</p>`
       : '<p><span class="font-semibold">Modalidade:</span> Retirada</p>';
@@ -135,7 +192,10 @@ function renderOrders() {
             <h3 class="font-semibold"><time datetime="${escapeAdminHtml(new Date(order.createdAt).toISOString())}" class="mr-1 rounded-lg bg-bolaria-sageLight px-2 py-0.5 text-sm">${escapeAdminHtml(time)}</time> ${escapeAdminHtml(order.customerName)} <span class="font-normal text-bolaria-forest/60">· ${escapeAdminHtml(order.unitName)}</span></h3>
             <p class="mt-1 text-xs text-bolaria-forest/65">Pedido <span class="font-semibold tabular-nums">${escapeAdminHtml(orderNumberLabel(order))}</span> · ${new Date(order.createdAt).toLocaleString('pt-BR')}</p>
           </div>
-          <span class="rounded-full bg-bolaria-sageLight px-3 py-1 text-xs font-semibold">${orderStatusLabel(order.status)}</span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${order.scheduledLabel ? `<span class="rounded-full bg-bolaria-creamWarm px-3 py-1 text-xs font-semibold text-bolaria-oliveDark">📅 ${escapeAdminHtml(order.scheduledLabel)}</span>` : ''}
+            <span class="rounded-full bg-bolaria-sageLight px-3 py-1 text-xs font-semibold">${orderStatusLabel(order.status)}</span>
+          </div>
         </div>
         <div class="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(220px,.7fr)]">
           <div class="space-y-2">
@@ -148,7 +208,7 @@ function renderOrders() {
           </div>
           ${order.status === 'pending'
             ? `<div class="space-y-3">${deliveryFeeField}${decisionButtons}</div>`
-            : decisionButtons ? `<div class="flex items-start">${decisionButtons}</div>` : ''}
+            : decisionButtons || calendarLink ? `<div class="flex flex-wrap content-start items-start gap-2">${calendarLink}${decisionButtons}</div>` : ''}
         </div>
         ${approvalMessage ? `<div class="mt-4">${approvalMessage}</div>` : ''}
       </article>
@@ -368,8 +428,7 @@ function csvMoney(cents) {
 
 /**
  * Data agendada do pedido para o CSV (ex.: "20/12/2026 9h–12h"); vazio quando é "o quanto antes".
- * Os campos `scheduledDate` (AAAA-MM-DD) e `scheduledSlot` (ex.: "09-12") chegam com os pedidos
- * agendados (PLANO-AGENDAMENTOS.md); até lá a coluna fica vazia.
+ * Usa `scheduledDate` (AAAA-MM-DD) e `scheduledSlot` (ex.: "09-12"), que o Worker envia com cada pedido.
  */
 function scheduledLabel(order) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(order.scheduledDate || '');

@@ -27,7 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T01 a T20 feitas e publicadas. O cardápio já tem a escolha de data e o painel já configura a agenda de cada loja; ela segue desligada em todas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T21.
+**Andamento (12/12/2026):** T01 a T22 feitas e publicadas. Cardápio, painel (agenda das lojas, lista "Agendados", botão do Google Agenda) e PDF prontos; a agenda segue desligada em todas as lojas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T23 (conferência final; o pedido de teste em produção precisa de autorização).
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
@@ -267,7 +267,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 
 ## Parte 9 · Painel: pedidos
 
-### [ ] T21 · Lista "Agendados" e etiqueta 📅
+### [x] T21 · Lista "Agendados" e etiqueta 📅
 - **Arquivos:** [pages/admin.html](./pages/admin.html) (perto dos botões `data-order-view`) e [script/admin/orders.js](./script/admin/orders.js).
 - **Passos:**
   1. Terceiro botão `data-order-view="scheduled"`, "Agendados".
@@ -277,7 +277,7 @@ Arquivos: [pages/cardapio.html](./pages/cardapio.html) e [script/cardapio.js](./
 - **Teste:** dois pedidos em datas diferentes geram dois títulos; a etiqueta aparece.
 - **Publicar:** não.
 
-### [ ] T22 · Mensagem de aprovação e botão do Google Agenda
+### [x] T22 · Mensagem de aprovação e botão do Google Agenda
 - **Arquivo:** [script/admin/orders.js](./script/admin/orders.js).
 - **Passos:**
   1. `buildOrderApprovalMessage`: se `order.scheduledLabel`, acrescente `📅 Agendado para: ${order.scheduledLabel}` antes do "🛒 *Resumo do pedido*".

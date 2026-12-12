@@ -1739,3 +1739,88 @@ test('T20: the store agenda form builds the Worker JSON and shows Worker errors'
   const main = readFileSync(new URL('../script/admin/main.js', import.meta.url), 'utf8');
   assert.match(main, /\[data-unit-agenda-form\]'\)\) \{\n\s+saveUnitAgenda\(event\)\.catch\(\(error\) => showFeedback\(error\.message, true\)\)/);
 });
+
+const scheduledOrder = (overrides = {}) => ({
+  id: 'o1', number: '1912090000', customerName: 'Ana', customerPhone: '5541999991234', unitName: 'Hauer',
+  status: 'approved', fulfillment: 'pickup', deliveryAddress: '', deliveryFeeCents: null, notes: '',
+  items: [{ quantity: 2, name: 'Bolo de cenoura', lineTotalCents: 10000 }], subtotalCents: 10000,
+  createdAt: Date.UTC(2026, 11, 12, 15), statusUpdatedAt: Date.UTC(2026, 11, 12, 16),
+  scheduledDate: '2030-12-19', scheduledSlot: '09-12', scheduledLabel: 'qui 19/12 · 9h–12h',
+  ...overrides,
+});
+
+test('T21: the scheduled view groups orders by scheduled date and every list shows the 📅 tag', () => {
+  const list = { innerHTML: '' };
+  const context = loadAdminScripts({
+    URLSearchParams,
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => (selector === '#orders-list' ? list : null),
+      createElement: () => ({ set textContent(value) { this.innerHTML = String(value).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`); } }),
+    },
+  });
+  const adminState = vm.runInContext('adminState', context);
+  // A partir das 21h em Brasília já é o dia seguinte em UTC; "hoje" segue Brasília.
+  const now = new Date(Date.UTC(2026, 11, 13, 1, 30));
+  assert.equal(context.scheduledDayLabel('2026-12-12', now), 'Hoje');
+  assert.equal(context.scheduledDayLabel('2026-12-13', now), 'Amanhã');
+  assert.equal(context.scheduledDayLabel('2026-12-19', now), 'sábado, 19/12/2026');
+
+  adminState.orderView = 'scheduled';
+  adminState.orders = [
+    scheduledOrder({ id: 'o1' }),
+    scheduledOrder({ id: 'o2', scheduledSlot: '15-18', scheduledLabel: 'qui 19/12 · 15h–18h', status: 'pending' }),
+    scheduledOrder({ id: 'o3', scheduledDate: '2030-12-20', scheduledLabel: 'sex 20/12 · 9h–12h', createdAt: Date.UTC(2026, 11, 1) }),
+  ];
+  context.renderOrders();
+  const headings = [...list.innerHTML.matchAll(/<h3 class="pt-2[^>]*>([^<]+)<\/h3>/g)].map((match) => match[1]);
+  assert.deepEqual(headings, ['quinta-feira, 19/12/2030', 'sexta-feira, 20/12/2030']);
+  // Mantém a ordem da agenda vinda do Worker, mesmo que o pedido mais antigo seja o último.
+  assert.deepEqual([...list.innerHTML.matchAll(/data-order-row="(\w+)"/g)].map((match) => match[1]), ['o1', 'o2', 'o3']);
+  assert.match(list.innerHTML, /📅 qui 19\/12 · 9h–12h/);
+
+  adminState.orderView = 'history';
+  adminState.orders = [scheduledOrder({ status: 'rejected' }), scheduledOrder({ id: 'o9', scheduledDate: null, scheduledSlot: null, scheduledLabel: '' })];
+  context.renderOrders();
+  assert.equal((list.innerHTML.match(/📅 /g) || []).length, 1);
+
+  adminState.orderView = 'scheduled';
+  adminState.orders = [];
+  context.renderOrders();
+  assert.match(list.innerHTML, /Não há pedidos agendados de hoje em diante\./);
+  assert.match(readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8'), /data-order-view="scheduled"[^>]*>Agendados</);
+});
+
+test('T22: approval message carries the schedule and the Google Calendar link has the slot times', () => {
+  const list = { innerHTML: '' };
+  const context = loadAdminScripts({
+    URLSearchParams,
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => (selector === '#orders-list' ? list : null),
+      createElement: () => ({ set textContent(value) { this.innerHTML = String(value).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`); } }),
+    },
+  });
+  const order = scheduledOrder({ fulfillment: 'delivery', deliveryAddress: 'Rua das Flores, 10', deliveryFeeCents: 800, scheduledDate: '2026-12-19' });
+  const adminState = vm.runInContext('adminState', context);
+  const message = context.buildOrderApprovalMessage(order);
+  assert.match(message, /foi \*aprovado\*!\n\n📅 Agendado para: \*qui 19\/12 · 9h–12h\*\n\n🛒 \*Resumo do pedido\*/);
+  assert.doesNotMatch(context.buildOrderApprovalMessage(scheduledOrder({ scheduledLabel: '' })), /📅/);
+
+  const url = new URL(context.googleCalendarUrl(order));
+  assert.equal(url.origin + url.pathname, 'https://calendar.google.com/calendar/render');
+  assert.equal(url.searchParams.get('action'), 'TEMPLATE');
+  assert.equal(url.searchParams.get('dates'), '20261219T090000/20261219T120000');
+  assert.equal(url.searchParams.get('ctz'), 'America/Sao_Paulo');
+  assert.equal(url.searchParams.get('text'), '🧁 Pedido #1912090000 · Ana');
+  assert.equal(url.searchParams.get('location'), 'Rua das Flores, 10');
+  assert.match(url.searchParams.get('details'), /• 2x Bolo de cenoura — R\$\s*100,00\n\nTotal: R\$\s*108,00\nWhatsApp: 5541999991234/);
+  assert.equal(new URL(context.googleCalendarUrl(scheduledOrder())).searchParams.get('location'), 'Retirada na loja Hauer');
+  assert.equal(context.googleCalendarUrl(scheduledOrder({ scheduledDate: null })), '');
+
+  adminState.orderView = 'scheduled';
+  adminState.orders = [scheduledOrder(), scheduledOrder({ id: 'o2', status: 'pending' })];
+  context.renderOrders();
+  assert.equal((list.innerHTML.match(/Adicionar ao Google Agenda/g) || []).length, 1);
+  assert.match(list.innerHTML, /href="https:\/\/calendar\.google\.com\/calendar\/render\?[^"]+" target="_blank" rel="noopener noreferrer"[^>]*>📅 Adicionar ao Google Agenda/);
+});
