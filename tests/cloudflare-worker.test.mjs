@@ -1568,3 +1568,78 @@ test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet
   assert.ok(pdf.indexOf(hex('camutze dev')) > pdf.indexOf(hex('TOTAL: ')), 'credit comes after the total');
   assert.ok(pdf.includes(hex('WhatsApp: +55 (41) 99999-1234')));
 });
+
+test('admin can delete a store without orders and gets 409 when orders exist', async () => {
+  const originalCaches = globalThis.caches;
+  const deletedCacheUrls = [];
+  globalThis.caches = {
+    default: {
+      async match() { return null; },
+      async put() {},
+      async delete(req) { deletedCacheUrls.push(req.url); return true; },
+    },
+  };
+
+  try {
+    const db = new MockDatabase();
+    db.units.push(
+      { id: 'unit-empty', name: 'Loja Vazia', slug: 'loja-vazia' },
+      { id: 'unit-busy', name: 'Loja Com Pedido', slug: 'loja-com-pedido' },
+    );
+    db.orders.push({ id: 'order-1', unit_id: 'unit-busy', status: 'pending' });
+    const originalPrepare = db.prepare.bind(db);
+    db.prepare = (query) => {
+      const stmt = originalPrepare(query);
+      if (query.includes('FROM orders WHERE unit_id = ?')) {
+        let boundUnitId = '';
+        return {
+          query,
+          bind(unitId) { boundUnitId = unitId; return this; },
+          get boundValues() { return [boundUnitId]; },
+          async first() {
+            return db.orders.some((order) => order.unit_id === boundUnitId) ? { found: 1 } : null;
+          },
+        };
+      }
+      return stmt;
+    };
+    const originalBatch = db.batch.bind(db);
+    db.batch = async (statements) => {
+      const result = await originalBatch(statements);
+      for (const stmt of statements) {
+        if (stmt.query.startsWith('DELETE FROM units WHERE id = ?')) {
+          db.units = db.units.filter((unit) => unit.id !== stmt.boundValues[0]);
+        }
+      }
+      return result;
+    };
+
+    const env = createEnv({ DB: db });
+    const unauth = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/units/unit-empty', {
+      method: 'DELETE',
+      headers: { Origin: origin },
+    }), env);
+    assert.equal(unauth.status, 401);
+
+    const token = await login(env);
+    const del = (id) => worker.fetch(new Request(`https://api.example.workers.dev/api/admin/units/${id}`, {
+      method: 'DELETE',
+      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+    }), env);
+
+    assert.equal((await del('unit-missing')).status, 404);
+
+    const busy = await del('unit-busy');
+    assert.equal(busy.status, 409);
+    assert.equal((await busy.json()).error, 'Esta loja tem pedidos e não pode ser apagada.');
+
+    const deleted = await del('unit-empty');
+    assert.equal(deleted.status, 200);
+    assert.equal(db.units.some((unit) => unit.id === 'unit-empty'), false);
+    assert.deepEqual(db.batchQueries, ['DELETE FROM units WHERE id = ?']);
+    assert.deepEqual(deletedCacheUrls, ['https://api.example.workers.dev/api/menu']);
+  } finally {
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});

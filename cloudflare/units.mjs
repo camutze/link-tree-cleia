@@ -114,5 +114,28 @@ export async function handleUnitsAdmin(request, env, url, origin) {
     return responseJson({ ok: true }, 200, origin);
   }
 
+  if (unitMatch && request.method === 'DELETE') {
+    const unitId = unitMatch[1];
+    const unit = await env.DB.prepare('SELECT id FROM units WHERE id = ?').bind(unitId).first();
+    if (!unit) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
+    const existingOrder = await env.DB.prepare('SELECT 1 AS found FROM orders WHERE unit_id = ? LIMIT 1')
+      .bind(unitId).first();
+    if (existingOrder) {
+      return responseJson({ error: 'Esta loja tem pedidos e não pode ser apagada.' }, 409, origin);
+    }
+    try {
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM units WHERE id = ?').bind(unitId),
+      ]);
+    } catch (error) {
+      if (/foreign key|constraint/i.test(String(error?.message || error))) {
+        return responseJson({ error: 'Esta loja tem pedidos e não pode ser apagada.' }, 409, origin);
+      }
+      throw error;
+    }
+    await invalidateMenuCache(url.origin);
+    return responseJson({ ok: true }, 200, origin);
+  }
+
   return null;
 }
