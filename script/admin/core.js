@@ -112,7 +112,9 @@ async function adminRequest(path, options = {}) {
     adminState.token = '';
     setAuthenticated(false);
   }
-  if (!response.ok) throw new Error(data.error || `A operação falhou (${response.status}).`);
+  if (!response.ok) {
+    throw Object.assign(new Error(data.error || `A operação falhou (${response.status}).`), { status: response.status, data });
+  }
   return data;
 }
 

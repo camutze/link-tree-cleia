@@ -8,6 +8,7 @@ Leia este arquivo, o [README.md](./README.md) e o [TAREFAS.md](./TAREFAS.md) ant
 - Todas as lojas compartilham categorias, produtos, preços e disponibilidade. Links e configurações são individuais por loja.
 - O Linktree é um template único e passa a loja ao cardápio; não adicionar seletor de loja ao cardápio.
 - Botões públicos sem URL ficam ocultos.
+- Apagar loja apaga também todos os pedidos dela (inclusive de caixa fechado), mas só depois de digitar o nome e de uma segunda confirmação com a contagem de pedidos (`?pedidos=apagar`). Sugira backup antes.
 - Aprovação ou rejeição de pedidos é sempre decisão humana explícita. Abrir o link “Para a loja aprovar” com a conta Google vinculada conta como decisão humana (pedidos de entrega ainda exigem o frete). Pagamento online está fora do escopo por enquanto.
 
 ## Estado implementado

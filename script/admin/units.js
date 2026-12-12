@@ -154,14 +154,31 @@ async function createUnit(event) {
 async function deleteUnit(unitId) {
   const unit = adminState.units.find((item) => item.id === unitId);
   if (!unit) return;
-  const typedName = window.prompt(`Para confirmar a exclusão permanente, digite o nome exato da loja: "${unit.nome}"\n\nLojas com pedidos (mesmo com o caixa fechado) não podem ser apagadas, para não perder o histórico.`);
+  const typedName = window.prompt(`Para confirmar a exclusão permanente, digite o nome exato da loja: "${unit.nome}"`);
   if (typedName === null) return;
   // Ignora espaços nas pontas e maiúsculas ("hauer" confirma "HAUER"), comuns no celular.
   if (typedName.trim().toLocaleLowerCase('pt-BR') !== unit.nome.trim().toLocaleLowerCase('pt-BR')) {
     showFeedback('O nome digitado não confere. A loja não foi apagada.', true);
     return;
   }
-  await adminRequest(`/api/admin/units/${encodeURIComponent(unit.id)}`, { method: 'DELETE' });
+  const path = `/api/admin/units/${encodeURIComponent(unit.id)}`;
+  let result;
+  try {
+    result = await adminRequest(path, { method: 'DELETE' });
+  } catch (error) {
+    // Loja com pedidos: o servidor informa quantos são; só apaga tudo com uma segunda confirmação.
+    const orderCount = error.status === 409 ? Number(error.data?.orderCount || 0) : 0;
+    if (!orderCount) throw error;
+    const closedCount = Number(error.data?.closedOrderCount || 0);
+    const closedNote = closedCount ? `, ${closedCount} deles já fechados no caixa` : '';
+    const confirmed = window.confirm(`A loja "${unit.nome}" tem ${orderCount} pedido(s)${closedNote}.\n\nApagar a loja E TODOS esses pedidos para sempre? O histórico deles some do painel e do banco; só fica nos CSVs já baixados e em backups feitos antes.\n\nSe quiser guardar, cancele e baixe um backup na aba Lojas e backup.`);
+    if (!confirmed) {
+      showFeedback('A loja não foi apagada.');
+      return;
+    }
+    result = await adminRequest(`${path}?pedidos=apagar`, { method: 'DELETE' });
+  }
   await refreshMenu();
-  showFeedback('Loja apagada.');
+  if (result?.deletedOrders) await refreshOrders().catch(() => {});
+  showFeedback(result?.deletedOrders ? `Loja apagada, junto com ${result.deletedOrders} pedido(s).` : 'Loja apagada.');
 }

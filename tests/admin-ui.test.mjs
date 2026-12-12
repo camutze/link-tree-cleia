@@ -1394,3 +1394,36 @@ test('admin panel has three tabs with their own address, Pedidos being the main 
   assert.equal(links[0].attrs['aria-current'], undefined);
   assert.equal(title.textContent, 'Cardápio');
 });
+
+test('deleting a store with orders asks a second confirmation and deletes the orders too', async () => {
+  const calls = [];
+  const feedback = [];
+  const confirms = [];
+  let confirmReply = false;
+  const context = loadAdminScripts({
+    window: { prompt: () => 'hauer', confirm: (message) => { confirms.push(message); return confirmReply; } },
+  });
+  vm.runInContext(`adminState.units = [{ id: 'store-1', nome: 'HAUER', slug: 'hauer' }]`, context);
+  context.showFeedback = (message, isError = false) => feedback.push({ message, isError });
+  context.refreshMenu = async () => { calls.push('refreshMenu'); };
+  context.refreshOrders = async () => { calls.push('refreshOrders'); };
+  context.adminRequest = async (path) => {
+    calls.push(path);
+    if (!path.endsWith('?pedidos=apagar')) {
+      throw Object.assign(new Error('Esta loja tem 6 pedido(s).'), { status: 409, data: { orderCount: 6, closedOrderCount: 5 } });
+    }
+    return { ok: true, deletedOrders: 6 };
+  };
+
+  // Cancelar a segunda confirmação não apaga nada.
+  await context.deleteUnit('store-1');
+  assert.match(confirms[0], /"HAUER" tem 6 pedido\(s\), 5 deles já fechados no caixa[\s\S]*E TODOS esses pedidos para sempre/);
+  assert.deepEqual(calls, ['/api/admin/units/store-1']);
+  assert.equal(feedback.at(-1).message, 'A loja não foi apagada.');
+
+  calls.length = 0;
+  confirmReply = true;
+  await context.deleteUnit('store-1');
+  assert.deepEqual(calls, ['/api/admin/units/store-1', '/api/admin/units/store-1?pedidos=apagar', 'refreshMenu', 'refreshOrders']);
+  assert.equal(feedback.at(-1).message, 'Loja apagada, junto com 6 pedido(s).');
+});

@@ -122,19 +122,23 @@ export async function handleUnitsAdmin(request, env, url, origin) {
       'SELECT COUNT(*) AS total, COALESCE(SUM(closed_at IS NOT NULL), 0) AS closed FROM orders WHERE unit_id = ?',
     ).bind(unitId).first();
     const totalOrders = Number(existingOrders?.total || 0);
-    if (totalOrders > 0) {
-      // Pedidos de caixa fechado saem do histórico do painel, mas continuam no banco: o aviso
-      // diz isso para não parecer que a loja está vazia.
+    // Loja com pedidos só é apagada com `?pedidos=apagar`, enviado pelo painel depois de uma
+    // segunda confirmação que mostra quantos pedidos (inclusive de caixa fechado) somem junto.
+    const deleteOrders = url.searchParams.get('pedidos') === 'apagar';
+    if (totalOrders > 0 && !deleteOrders) {
       const closedOrders = Number(existingOrders?.closed || 0);
       const closedNote = closedOrders
-        ? ` (${closedOrders === totalOrders ? (totalOrders === 1 ? 'já fechado' : 'todos já fechados') : `${closedOrders} já fechado(s)`} no caixa; eles saem do histórico, mas continuam guardados)`
+        ? ` (${closedOrders === totalOrders ? (totalOrders === 1 ? 'já fechado' : 'todos já fechados') : `${closedOrders} já fechado(s)`} no caixa)`
         : '';
       return responseJson({
-        error: `Esta loja tem ${totalOrders} pedido(s)${closedNote} e não pode ser apagada, para não perder o histórico.`,
+        error: `Esta loja tem ${totalOrders} pedido(s)${closedNote}. Para apagá-la, confirme que os pedidos também serão apagados.`,
+        orderCount: totalOrders,
+        closedOrderCount: closedOrders,
       }, 409, origin);
     }
     try {
       await env.DB.batch([
+        ...(totalOrders > 0 ? [env.DB.prepare('DELETE FROM orders WHERE unit_id = ?').bind(unitId)] : []),
         env.DB.prepare('DELETE FROM units WHERE id = ?').bind(unitId),
       ]);
     } catch (error) {
@@ -144,7 +148,7 @@ export async function handleUnitsAdmin(request, env, url, origin) {
       throw error;
     }
     await invalidateMenuCache(url.origin);
-    return responseJson({ ok: true }, 200, origin);
+    return responseJson({ ok: true, deletedOrders: totalOrders }, 200, origin);
   }
 
   return null;

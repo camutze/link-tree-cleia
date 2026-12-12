@@ -1754,6 +1754,9 @@ test('admin can delete a store without orders and gets 409 when orders exist', a
         if (stmt.query.startsWith('DELETE FROM units WHERE id = ?')) {
           db.units = db.units.filter((unit) => unit.id !== stmt.boundValues[0]);
         }
+        if (stmt.query.startsWith('DELETE FROM orders WHERE unit_id = ?')) {
+          db.orders = db.orders.filter((order) => order.unit_id !== stmt.boundValues[0]);
+        }
       }
       return result;
     };
@@ -1775,13 +1778,30 @@ test('admin can delete a store without orders and gets 409 when orders exist', a
 
     const busy = await del('unit-busy');
     assert.equal(busy.status, 409);
-    assert.equal((await busy.json()).error, 'Esta loja tem 1 pedido(s) e não pode ser apagada, para não perder o histórico.');
+    assert.deepEqual(await busy.json(), {
+      error: 'Esta loja tem 1 pedido(s). Para apagá-la, confirme que os pedidos também serão apagados.',
+      orderCount: 1,
+      closedOrderCount: 0,
+    });
+    assert.equal(db.units.some((unit) => unit.id === 'unit-busy'), true);
 
     // Caixa fechado: os pedidos saem do histórico, mas a loja continua com pedidos.
     const closed = await del('unit-closed');
     assert.equal(closed.status, 409);
-    assert.match((await closed.json()).error, /^Esta loja tem 2 pedido\(s\) \(todos já fechados no caixa; eles saem do histórico, mas continuam guardados\)/);
+    const closedBody = await closed.json();
+    assert.match(closedBody.error, /^Esta loja tem 2 pedido\(s\) \(todos já fechados no caixa\)/);
+    assert.equal(closedBody.closedOrderCount, 2);
     assert.equal(db.units.some((unit) => unit.id === 'unit-closed'), true);
+
+    // Com a confirmação explícita, apaga os pedidos e a loja.
+    const forced = await del('unit-closed?pedidos=apagar');
+    assert.equal(forced.status, 200);
+    assert.deepEqual(await forced.json(), { ok: true, deletedOrders: 2 });
+    assert.equal(db.units.some((unit) => unit.id === 'unit-closed'), false);
+    assert.equal(db.orders.some((order) => order.unit_id === 'unit-closed'), false);
+    assert.equal(db.orders.some((order) => order.unit_id === 'unit-busy'), true, 'pedidos de outras lojas ficam');
+    db.batchQueries.length = 0;
+    deletedCacheUrls.length = 0;
 
     const deleted = await del('unit-empty');
     assert.equal(deleted.status, 200);
