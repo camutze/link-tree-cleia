@@ -35,7 +35,7 @@
 <body class="min-h-screen bg-bolaria-cream font-sans text-bolaria-forest">
   <header class="border-b border-bolaria-sage/20 bg-white">
     <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 md:px-8">
-      <a href="cardapio.html" class="font-serif text-xl font-semibold text-bolaria-forest">La Bolaria · Administração</a>
+      <a href="admin.html" class="font-serif text-xl font-semibold text-bolaria-forest">La Bolaria · Administração</a>
       <button id="logout" type="button" class="hidden rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Sair</button>
     </div>
   </header>
@@ -55,7 +55,7 @@
           <h1 class="font-serif text-3xl font-semibold text-bolaria-oliveDark">Gerenciar cardápio</h1>
           <p class="mt-1 text-sm text-bolaria-forest/70">Produtos e preços são compartilhados entre todas as lojas cadastradas.</p>
         </div>
-        <a href="cardapio.html" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold text-bolaria-olive underline">Ver cardápio público</a>
+        <p id="public-menu-links" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-bolaria-forest/70"></p>
       </div>
 
       <section class="mt-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6" aria-labelledby="orders-heading">
@@ -224,7 +224,7 @@
   <script src="../script/config.js?v=2"></script>
   <script src="../script/admin/core.js?v=5"></script>
   <script src="../script/admin/catalog.js?v=3"></script>
-  <script src="../script/admin/units.js?v=2"></script>
+  <script src="../script/admin/units.js?v=3"></script>
   <script src="../script/admin/orders.js?v=7"></script>
   <script src="../script/admin/backup.js?v=2"></script>
   <script src="../script/admin/main.js?v=5"></script>

@@ -1268,3 +1268,57 @@ test('WhatsApp links with text use api.whatsapp.com, because the wa.me redirect 
     assert.match(source, /api\.whatsapp\.com\/send\?phone=\$\{[^}]+\}&text=\$\{encodeURIComponent\(/, file);
   }
 });
+
+test('cardapio without a valid store uses the only store or sends to the store list', () => {
+  const replaced = [];
+  const historyCalls = [];
+  const status = { textContent: '', classList: { toggle() {} } };
+  const context = loadScript('../script/cardapio.js', {
+    URL,
+    URLSearchParams,
+    history: { replaceState: (_state, _title, url) => historyCalls.push(String(url)) },
+    window: {
+      location: { search: '', href: 'https://cleia.example/pages/cardapio', replace: (url) => replaced.push(url) },
+    },
+    document: { addEventListener() {}, querySelector: (selector) => (selector === '#menu-status' ? status : null) },
+  });
+
+  // Uma só loja: usa ela, corrige o endereço e a sacola passa a ser dessa loja.
+  vm.runInContext("unidades = [{ id: 'store-1', nome: 'Hauer' }]; state.unidadeId = ''", context);
+  assert.equal(context.resolveUnit(), true);
+  assert.equal(vm.runInContext('state.unidadeId', context), 'store-1');
+  assert.equal(vm.runInContext('storageKey()', context), 'labolaria-store-1:sacola');
+  assert.equal(historyCalls.at(-1), 'https://cleia.example/pages/cardapio?unidade=store-1');
+
+  // Várias lojas e nenhuma escolhida: vai para a página inicial, que lista as lojas.
+  vm.runInContext("unidades = [{ id: 'store-1' }, { id: 'store-2' }]; state.unidadeId = 'apagada'", context);
+  assert.equal(context.resolveUnit(), false);
+  assert.deepEqual(replaced, ['/']);
+
+  // Loja válida ou lista vazia (falha de rede): não mexe em nada.
+  vm.runInContext("state.unidadeId = 'store-2'", context);
+  assert.equal(context.resolveUnit(), true);
+  vm.runInContext("unidades = []; state.unidadeId = ''", context);
+  assert.equal(context.resolveUnit(), true);
+  assert.equal(replaced.length, 1);
+});
+
+test('admin links the public menu of each store with its id', () => {
+  const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /href="cardapio\.html"/, 'sem link de cardápio sem loja');
+  const container = { innerHTML: '' };
+  const context = loadAdminScripts({
+    document: {
+      addEventListener() {},
+      querySelector: (selector) => (selector === '#public-menu-links' ? container : null),
+      createElement: () => ({ set textContent(value) { this.innerHTML = String(value).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]); } }),
+    },
+  });
+  vm.runInContext("adminState.units = [{ id: 'store-1', nome: 'Hauer' }, { id: 'a&b', nome: 'Água <Verde>' }]", context);
+  context.renderPublicMenuLinks();
+  assert.match(container.innerHTML, /href="cardapio\.html\?unidade=store-1"[^>]*>Hauer</);
+  assert.match(container.innerHTML, /href="cardapio\.html\?unidade=a%26b"[^>]*>Água &lt;Verde&gt;</);
+  vm.runInContext('adminState.units = []', context);
+  context.renderPublicMenuLinks();
+  assert.match(container.innerHTML, /Cadastre uma loja/);
+});

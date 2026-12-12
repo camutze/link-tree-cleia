@@ -18,13 +18,30 @@ function renderCustomLinkRow(link = {}) {
   `;
 }
 
+/** Endereço do cardápio público de uma loja (o cardápio precisa de `?unidade=<id>`). */
+function publicMenuUrl(unit) {
+  return `cardapio.html?unidade=${encodeURIComponent(unit.id)}`;
+}
+
+/** Links "Ver cardápio público" no topo do painel, um por loja. */
+function renderPublicMenuLinks() {
+  const container = admin$('#public-menu-links');
+  if (!container) return;
+  container.innerHTML = adminState.units.length
+    ? `<span class="font-semibold">Ver cardápio público:</span>${adminState.units.map((unit) =>
+      `<a href="${escapeAdminHtml(publicMenuUrl(unit))}" target="_blank" rel="noopener noreferrer" class="font-semibold text-bolaria-olive underline">${escapeAdminHtml(unit.nome)}</a>`).join('')}`
+    : 'Cadastre uma loja para ver o cardápio público.';
+}
+
 function renderUnitList() {
+  renderPublicMenuLinks();
   admin$('#unit-list').innerHTML = adminState.units.map((unit) => `
     <form data-unit-form="${escapeAdminHtml(unit.id)}" class="rounded-2xl bg-bolaria-cream p-4">
       <div class="flex items-center justify-between gap-3">
         <div class="min-w-0">
           <h3 class="font-semibold">${escapeAdminHtml(unit.nome)}</h3>
           <a href="/${encodeURIComponent(unit.slug)}" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-bolaria-olive underline">${escapeAdminHtml(window.location.origin)}/${escapeAdminHtml(unit.slug)}</a>
+          <a href="${escapeAdminHtml(publicMenuUrl(unit))}" target="_blank" rel="noopener noreferrer" class="ml-2 text-xs font-semibold text-bolaria-olive underline">Ver cardápio</a>
         </div>
         <button type="submit" class="shrink-0 rounded-full bg-bolaria-gold px-4 py-2 text-sm font-bold text-bolaria-oliveDark hover:bg-[#EBC377]">Salvar alterações</button>
       </div>

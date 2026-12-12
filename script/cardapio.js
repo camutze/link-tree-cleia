@@ -15,7 +15,6 @@ function requestedUnitId() {
   return new URLSearchParams(window.location.search).get('unidade') || '';
 }
 
-const STORAGE_KEY = `labolaria-${requestedUnitId() || 'sem-loja'}:sacola`;
 let unidades = [];
 
 /** Remove acentos e caixa ("Fubá" → "fuba"). */
@@ -29,6 +28,11 @@ function clarear(hex, p) {
   const mix = (c) => Math.max(0, Math.min(255, Math.round(p >= 0 ? c + (255 - c) * p : c * (1 + p))));
   const r = mix((n >> 16) & 255), g = mix((n >> 8) & 255), b = mix(n & 255);
   return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+/** A sacola é separada por loja. */
+function storageKey() {
+  return `labolaria-${state.unidadeId || 'sem-loja'}:sacola`;
 }
 
 const state = {
@@ -90,7 +94,7 @@ function isOrderable(product) {
 
 function loadBag() {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    const raw = JSON.parse(localStorage.getItem(storageKey()) || '{}');
     const valid = {};
     for (const [key, qtd] of Object.entries(raw)) {
       if (bagEntry(key) && Number.isInteger(qtd) && qtd > 0) valid[key] = Math.min(qtd, 99);
@@ -103,7 +107,7 @@ function loadBag() {
 
 function saveBag() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.sacola));
+    localStorage.setItem(storageKey(), JSON.stringify(state.sacola));
   } catch {
     /* modo privado: segue sem persistir */
   }
@@ -397,6 +401,25 @@ function isValidPrice(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+/**
+ * Garante uma loja válida (o cardápio não tem seletor de loja). Sem `?unidade=` ou com uma
+ * loja que não existe mais: com uma só loja cadastrada, usa ela e corrige o endereço; com
+ * várias, manda para a página inicial, que lista as lojas. Retorna false ao redirecionar.
+ */
+function resolveUnit() {
+  if (!unidades.length || unidades.some((unit) => unit.id === state.unidadeId)) return true;
+  if (unidades.length === 1) {
+    state.unidadeId = unidades[0].id;
+    const url = new URL(window.location.href);
+    url.searchParams.set('unidade', state.unidadeId);
+    history.replaceState(null, '', url);
+    return true;
+  }
+  showMenuStatus('Escolha uma loja para ver o cardápio…');
+  window.location.replace('/');
+  return false;
+}
+
 /** Carrega o catálogo da API. Em falha, mostra o aviso sem apagar a sacola salva. */
 async function loadRemoteMenu() {
   const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
@@ -415,6 +438,7 @@ async function loadRemoteMenu() {
       throw new Error('O servidor retornou um cardápio inválido.');
     }
     if (Array.isArray(menu.units)) unidades = menu.units;
+    if (!resolveUnit()) return;
     categorias = [CATEGORIA_TODOS, ...menu.categories];
     bolos = menu.products.filter((product) => isValidPrice(product.preco));
     state.sacola = loadBag();
