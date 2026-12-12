@@ -255,6 +255,7 @@ const state = {
   sacola: loadBag(), // { [id]: quantidade }
   unidadeId: requestedUnitId(),
 };
+let orderSubmitting = false;
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -296,6 +297,13 @@ function saveBag() {
 
 function bagCount() {
   return Object.values(state.sacola).reduce((sum, n) => sum + n, 0);
+}
+
+function bagSubtotalCents() {
+  return Object.entries(state.sacola).reduce((sum, [id, quantity]) => {
+    const product = bolos.find((item) => item.id === id);
+    return sum + (product ? Math.round(product.preco * 100) * quantity : 0);
+  }, 0);
 }
 
 function setQty(id, qtd) {
@@ -707,6 +715,26 @@ function renderUnitDetails() {
     : 'WhatsApp da unidade não cadastrado';
 }
 
+function setupDeliveryOption() {
+  const unit = unidadeAtiva();
+  const option = $('#delivery-option');
+  const fields = $('#delivery-fields');
+  const fulfillment = $('#bag-fulfillment');
+  const address = $('#delivery-address');
+  option.hidden = !unit.deliveryEnabled;
+  const updateDeliveryFields = () => {
+    const deliverySelected = fulfillment.value === 'delivery' && unit.deliveryEnabled;
+    fields.classList.toggle('hidden', !deliverySelected);
+    address.required = deliverySelected;
+    if (!deliverySelected) {
+      address.value = '';
+      $('#delivery-address-details').value = '';
+    }
+  };
+  fulfillment.addEventListener('change', updateDeliveryFields);
+  updateDeliveryFields();
+}
+
 async function loadRemoteMenu() {
   const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
   const status = $('#menu-status');
@@ -844,36 +872,37 @@ function renderBag() {
       })
       .join('');
   }
-  $('#bag-subtotal').textContent = formatCurrency(
-    Object.entries(state.sacola).reduce((sum, [id, quantity]) => {
-      const product = bolos.find((item) => item.id === id);
-      return sum + (product ? Math.round(product.preco * 100) * quantity : 0);
-    }, 0) / 100,
-  );
+  $('#bag-subtotal').textContent = formatCurrency(bagSubtotalCents() / 100);
   $('#bag-footer').classList.toggle('hidden', !ids.length);
   refreshIcons();
 }
 
-function buildWhatsAppUrl() {
-  const items = Object.entries(state.sacola).map(([id, qtd]) => {
-    const b = bolos.find((x) => x.id === id);
-    return { product: b, quantity: qtd };
-  });
-  const linhas = items.map(({ product, quantity }) =>
-    `• ${quantity}x ${product.nome} — ${formatCurrency(product.preco)} cada`
-  );
-  const totalCents = items.reduce((sum, { product, quantity }) =>
-    sum + Math.round(product.preco * 100) * quantity, 0);
-  const obs = $('#bag-notes').value.trim();
+function buildWhatsAppUrl(order) {
   const unit = unidadeAtiva();
+  const lines = order.items.map((item) =>
+    `• ${item.quantity}x ${item.name} — ${formatCurrency(item.unitPriceCents / 100)} cada`
+  );
   const msg = [
-    `Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de encomendar:`,
+    `Olá! Vim pelo cardápio online da La Bolaria ${unit.nome} e gostaria de confirmar este pedido:`,
+    `Pedido: #${order.id.slice(0, 8)}`,
+    `Cliente: ${order.customerName}`,
+    ...(order.customerPhone ? [`WhatsApp para contato: ${formatPhone(order.customerPhone)}`] : []),
     '',
-    ...linhas,
-    ['', `Subtotal: ${formatCurrency(totalCents / 100)}`],
-    ...(obs ? ['', `Observações: ${obs}`] : []),
+    ...lines,
     '',
-    'Poderia confirmar a disponibilidade e o valor da entrega? 😊',
+    `Modalidade: ${order.fulfillment === 'delivery' ? 'Entrega' : 'Retirada na loja'}`,
+    ...(order.fulfillment === 'delivery'
+      ? [
+        `Endereço: ${order.deliveryAddress}`,
+        'Frete: a combinar com a loja.',
+        '⚠️ A loja deve conferir manualmente a rota; acima de 7 km, confirme a possibilidade de entrega. O pedido não é recusado automaticamente.',
+        `Abrir rota no Google Maps: ${order.routeUrl}`,
+      ]
+      : []),
+    `Subtotal: ${formatCurrency(order.subtotalCents / 100)}`,
+    ...(order.notes ? ['', `Observações: ${order.notes}`] : []),
+    '',
+    'Este pedido foi registrado como pendente. Por favor, confirme a disponibilidade e combine os próximos passos do pedido. 😊',
   ].join('\n');
   return `https://wa.me/${unit.whatsapp}?text=${encodeURIComponent(msg)}`;
 }
@@ -981,9 +1010,80 @@ function bindEvents() {
   });
 
   $('#bag-send').addEventListener('click', () => {
-    if (!bagCount() || !unidadeAtiva().whatsapp) return;
-    window.open(buildWhatsAppUrl(), '_blank', 'noopener');
+    submitOrder().catch((error) => showToast(error.message));
   });
+}
+
+async function submitOrder() {
+  if (orderSubmitting || !bagCount() || !unidadeAtiva().whatsapp) return;
+  const fulfillment = $('#bag-fulfillment').value;
+  const customerName = $('#customer-name').value.trim();
+  const customerPhone = $('#customer-phone').value.trim();
+  if (!customerName) {
+    $('#customer-name').reportValidity();
+    throw new Error('Informe seu nome para registrar o pedido.');
+  }
+  const phoneDigits = customerPhone.replace(/\D/g, '');
+  const normalizedPhone = phoneDigits.length === 10 || phoneDigits.length === 11
+    ? `55${phoneDigits}`
+    : phoneDigits;
+  if (customerPhone && !/^[1-9]\d{9,14}$/.test(normalizedPhone)) {
+    throw new Error('Informe um número de WhatsApp válido ou deixe o campo em branco.');
+  }
+  if (fulfillment === 'delivery' && !$('#delivery-address').value.trim()) {
+    $('#delivery-address').reportValidity();
+    throw new Error('Informe o endereço onde deseja receber o pedido.');
+  }
+  const popup = window.open('about:blank', '_blank');
+  if (!popup) throw new Error('Permita a abertura de uma nova guia para continuar no WhatsApp.');
+  const button = $('#bag-send');
+  const originalLabel = $('#bag-send-label').textContent;
+  let orderSaved = false;
+  orderSubmitting = true;
+  button.disabled = true;
+  $('#bag-send-label').textContent = 'Registrando pedido…';
+  try {
+    const apiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '');
+    if (!apiUrl) throw new Error('O endereço do serviço de pedidos não está configurado.');
+    const response = await fetch(`${apiUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        unitId: unidadeAtiva().id,
+        customerName,
+        customerPhone,
+        fulfillment,
+        address: fulfillment === 'delivery' ? $('#delivery-address').value.trim() : '',
+        addressDetails: fulfillment === 'delivery' ? $('#delivery-address-details').value.trim() : '',
+        notes: $('#bag-notes').value.trim(),
+        items: Object.entries(state.sacola).map(([productId, quantity]) => ({ productId, quantity })),
+      }),
+    });
+    let order;
+    try {
+      order = await response.json();
+    } catch {
+      throw new Error(`Resposta inválida ao registrar o pedido (${response.status}).`);
+    }
+    if (!response.ok) throw new Error(order.error || 'Não foi possível registrar o pedido.');
+    orderSaved = true;
+    state.sacola = {};
+    saveBag();
+    renderBag();
+    if (popup.closed) {
+      throw new Error(`Pedido #${order.id.slice(0, 8)} registrado, mas a guia do WhatsApp foi fechada. Entre em contato com a loja para confirmar.`);
+    }
+    popup.opener = null;
+    popup.location.href = buildWhatsAppUrl(order);
+    showToast('Pedido registrado. Revise e envie a mensagem no WhatsApp.');
+  } catch (error) {
+    if (!orderSaved) popup.close();
+    throw error;
+  } finally {
+    orderSubmitting = false;
+    button.disabled = false;
+    $('#bag-send-label').textContent = originalLabel;
+  }
 }
 
 /* ---------- Inicialização ---------- */
@@ -995,6 +1095,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('#year').textContent = new Date().getFullYear();
   await loadRemoteMenu();
   renderUnitDetails();
+  setupDeliveryOption();
   if (!categorias.some((category) => category.id === state.categoria)) {
     state.categoria = 'todos';
     const url = new URL(window.location.href);

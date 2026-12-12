@@ -93,16 +93,19 @@ function renderProductList() {
     return;
   }
   list.innerHTML = adminState.products.map((product) => `
-    <article class="flex items-center gap-3 py-3">
+    <article data-product-row="${escapeAdminHtml(product.id)}" class="flex items-center gap-3 py-3">
       <div class="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-bolaria-sageLight">
         ${product.imagem ? `<img src="${escapeAdminHtml(product.imagem)}" alt="" class="h-full w-full object-cover" loading="lazy" />` : ''}
       </div>
       <div class="min-w-0 flex-1">
         <p class="truncate font-semibold">${escapeAdminHtml(product.nome)}</p>
-        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${product.preco == null ? 'Sem preço' : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(product.preco)} · ${product.disponivel ? 'Disponível' : 'Indisponível'}</p>
+        <p class="text-xs text-bolaria-forest/60">${escapeAdminHtml(categoryName(product.categoria))} · ${product.preco == null ? 'Sem preço' : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(product.preco)}<span data-product-availability> · ${product.disponivel ? 'Disponível' : 'Indisponível'}</span></p>
       </div>
-      <button type="button" data-edit-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">Editar</button>
-      <button type="button" data-delete-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Excluir</button>
+      <div class="flex w-full items-center justify-end gap-1 sm:w-auto">
+        <button type="button" data-edit-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">Editar</button>
+        <button type="button" data-toggle-availability="${escapeAdminHtml(product.id)}" aria-pressed="${Boolean(product.disponivel)}" aria-label="${escapeAdminHtml(product.nome)}: ${product.disponivel ? 'disponível; marcar indisponível' : 'indisponível; marcar disponível'}" class="shrink-0 rounded-full px-3 py-2 text-xs font-semibold text-bolaria-olive hover:bg-bolaria-sageLight">${product.disponivel ? 'Tornar indisponível' : 'Tornar disponível'}</button>
+        <button type="button" data-delete-product="${escapeAdminHtml(product.id)}" class="rounded-full px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Excluir</button>
+      </div>
     </article>
   `).join('');
 }
@@ -170,6 +173,14 @@ function renderUnitList() {
           </div>
         `).join('')}
         <section class="rounded-xl border border-bolaria-sage/25 p-3">
+          <h4 class="text-sm font-semibold">Entrega</h4>
+          <p class="mt-1 text-xs text-bolaria-forest/65">Informe o endereço de origem para oferecer entrega. O frete será combinado pelo WhatsApp; rotas acima de 7 km precisam de conferência manual e não são recusadas automaticamente.</p>
+          <label class="mt-3 block text-xs font-semibold text-bolaria-forest" for="${escapeAdminHtml(unit.id)}-delivery-origin">Endereço de origem da loja
+            <input id="${escapeAdminHtml(unit.id)}-delivery-origin" data-delivery-origin type="text" maxlength="300" autocomplete="street-address" value="${escapeAdminHtml(unit.deliveryOriginAddress || '')}" placeholder="Rua, número, bairro, cidade - UF" class="mt-1 w-full rounded-lg border border-bolaria-sage/30 bg-white px-2.5 py-2 text-sm font-normal" />
+          </label>
+          <p class="mt-1 text-xs text-bolaria-forest/65">Esse endereço será usado como origem no link de rota enviado ao cliente.</p>
+        </section>
+        <section class="rounded-xl border border-bolaria-sage/25 p-3">
           <div class="flex items-center justify-between gap-2">
             <h4 class="text-sm font-semibold">Botões personalizados</h4>
             <button type="button" data-add-custom-link class="rounded-full px-3 py-2 text-xs font-bold text-bolaria-olive hover:bg-bolaria-sageLight">Adicionar botão</button>
@@ -198,7 +209,19 @@ function applyMenu(menu) {
 }
 
 async function refreshMenu() {
-  applyMenu(await adminRequest('/api/menu'));
+  const [menu, settings] = await Promise.all([
+    adminRequest('/api/menu'),
+    adminRequest('/api/admin/units'),
+  ]);
+  const settingsById = new Map((settings.units || []).map((unit) => [unit.id, unit]));
+  menu.units = (menu.units || []).map((unit) => {
+    const delivery = settingsById.get(unit.id) || {};
+    return {
+      ...unit,
+      deliveryOriginAddress: delivery.delivery_origin_address || '',
+    };
+  });
+  applyMenu(menu);
 }
 
 function resetProductForm() {
@@ -231,6 +254,41 @@ function editProduct(product) {
   admin$('#image-preview').classList.toggle('hidden', !adminState.imageUrl);
   if (adminState.imageUrl) admin$('#image-preview img').src = adminState.imageUrl;
   form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function updateProductAvailabilityControls(product, button) {
+  const available = product.disponivel === true;
+  button.textContent = available ? 'Tornar indisponível' : 'Tornar disponível';
+  button.setAttribute('aria-pressed', String(available));
+  button.setAttribute(
+    'aria-label',
+    `${product.nome}: ${available ? 'disponível; marcar indisponível' : 'indisponível; marcar disponível'}`,
+  );
+  const status = button.closest('[data-product-row]')?.querySelector('[data-product-availability]');
+  if (status) status.textContent = ` · ${available ? 'Disponível' : 'Indisponível'}`;
+  if (adminState.editingProductId === product.id) {
+    admin$('#product-form').elements.namedItem('disponivel').checked = available;
+  }
+}
+
+async function toggleProductAvailability(product, button) {
+  const previousAvailability = product.disponivel === true;
+  const available = !previousAvailability;
+  product.disponivel = available;
+  button.disabled = true;
+  updateProductAvailabilityControls(product, button);
+  try {
+    await adminRequest(`/api/admin/products/${encodeURIComponent(product.id)}/availability`, {
+      method: 'PATCH',
+      body: JSON.stringify({ available }),
+    });
+  } catch (error) {
+    product.disponivel = previousAvailability;
+    updateProductAvailabilityControls(product, button);
+    throw error;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function convertImageToWebP(file) {
@@ -337,6 +395,8 @@ async function saveUnit(event) {
     throw new Error('Preencha o nome e o link de cada botão personalizado ou remova a linha vazia.');
   }
   if (customLinks.length > 20) throw new Error('Cada loja pode ter até 20 botões personalizados.');
+  const originAddress = form.querySelector('[data-delivery-origin]').value.trim();
+  if (originAddress.length > 300) throw new Error('O endereço de origem deve ter até 300 caracteres.');
   await adminRequest(`/api/admin/units/${encodeURIComponent(unitId)}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -348,10 +408,11 @@ async function saveUnit(event) {
       yoogaUrl: adminFormValue(form, 'yoogaUrl').trim(),
       facebookUrl: adminFormValue(form, 'facebookUrl').trim(),
       customLinks,
+      deliveryOriginAddress: originAddress,
     }),
   });
   await refreshMenu();
-  showFeedback(`Links da unidade ${adminState.units.find((unit) => unit.id === unitId)?.nome || ''} atualizados.`);
+  showFeedback(`Configurações da unidade ${adminState.units.find((unit) => unit.id === unitId)?.nome || ''} atualizadas.`);
 }
 
 function makeStoreSlug(value) {
@@ -467,7 +528,7 @@ async function importBackup(event) {
 
   let result;
   if (isZip) {
-    if (!window.confirm('A importação substituirá os dados atuais e restaurará as fotos incluídas no ZIP. Deseja continuar?')) return;
+    if (!window.confirm('A importação substituirá os dados atuais, inclusive pedidos, e restaurará as fotos incluídas no ZIP. Deseja continuar?')) return;
     result = await uploadBackupZip(file);
   } else {
     const content = await file.text();
@@ -476,7 +537,7 @@ async function importBackup(event) {
     } catch {
       throw new Error('O arquivo selecionado não contém JSON válido.');
     }
-    if (!window.confirm('A importação substituirá todas as lojas, links, categorias e produtos atuais. Deseja continuar?')) return;
+    if (!window.confirm('A importação substituirá lojas, links, categorias, produtos e pedidos atuais. Deseja continuar?')) return;
     result = await adminRequest('/api/admin/backup/import', { method: 'POST', body: content });
   }
 
@@ -620,11 +681,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   admin$('#product-list').addEventListener('click', async (event) => {
     const editButton = event.target.closest('[data-edit-product]');
+    const availabilityButton = event.target.closest('[data-toggle-availability]');
     const deleteButton = event.target.closest('[data-delete-product]');
     try {
       if (editButton) {
         const product = adminState.products.find((item) => item.id === editButton.dataset.editProduct);
         if (product) editProduct(product);
+      } else if (availabilityButton) {
+        const product = adminState.products.find((item) => item.id === availabilityButton.dataset.toggleAvailability);
+        if (product) await toggleProductAvailability(product, availabilityButton);
       } else if (deleteButton && window.confirm('Excluir este produto e a foto associada?')) {
         await adminRequest(`/api/admin/products/${encodeURIComponent(deleteButton.dataset.deleteProduct)}`, { method: 'DELETE' });
         await refreshMenu();

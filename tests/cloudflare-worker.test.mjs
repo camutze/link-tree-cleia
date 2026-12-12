@@ -12,6 +12,8 @@ class MockDatabase {
     this.units = [];
     this.categories = [];
     this.products = [];
+    this.orders = [];
+    this.orderRateLimits = [];
     this.settings = [];
     this.batchQueries = [];
     this.batchStatements = [];
@@ -35,12 +37,16 @@ class MockDatabase {
         if (query.includes('FROM units')) return { results: database.units };
         if (query.includes('FROM categories')) return { results: database.categories };
         if (query.includes('FROM products')) return { results: database.products };
+        if (query.includes('FROM orders')) return { results: database.orders };
         if (query.includes('FROM admin_settings')) return { results: database.settings };
         return { results: [] };
       },
       async first() {
         if (query.includes('FROM units WHERE slug = ?')) {
           return database.units.find((unit) => unit.slug === values[0]) || null;
+        }
+        if (query.includes('FROM units WHERE id = ?')) {
+          return database.units.find((unit) => unit.id === values[0]) || null;
         }
         if (query.includes('INSERT INTO units')) {
           if (database.units.some((unit) => unit.slug === values[2])) return null;
@@ -60,6 +66,13 @@ class MockDatabase {
           return { id: unit.id, slug: unit.slug };
         }
         if (query.includes('login_attempts')) return { count: database.recentLoginAttempts };
+        if (query.includes('order_rate_limits')) {
+          const cutoff = values[1];
+          return {
+            count: database.orderRateLimits.filter((attempt) =>
+              attempt.ip_hash === values[0] && attempt.attempted_at > cutoff).length,
+          };
+        }
         if (query.includes('FROM admin_google_account')) return database.linkedGoogleAdmin;
         if (query.includes('admin_settings')) return database.defaultSeeded ? { value: '1' } : null;
         if (query.includes('AS products')) return database.catalogCounts;
@@ -67,6 +80,50 @@ class MockDatabase {
       },
       async run() {
         database.lastBindings = values;
+        if (query.startsWith('UPDATE products SET available = ? WHERE id = ?')) {
+          const product = database.products.find((item) => item.id === values[1]);
+          if (!product) return { meta: { changes: 0 } };
+          product.available = values[0];
+          return { meta: { changes: 1 } };
+        }
+        if (query.startsWith('UPDATE units SET whatsapp = ?')) {
+          const unit = database.units.find((item) => item.id === values.at(-1));
+          if (!unit) return { meta: { changes: 0 } };
+          [
+            'whatsapp', 'location_url', 'instagram_url', 'delivery99_url', 'ifood_url',
+            'yooga_url', 'facebook_url',
+          ].forEach((field, index) => {
+            if (values[index + 1] !== null) unit[field] = values[index + 1];
+          });
+          if (values[7] !== null) unit.custom_links = values[7];
+          if (values[8] !== null) unit.delivery_origin_address = values[8];
+          return { meta: { changes: 1 } };
+        }
+        if (query.startsWith('INSERT INTO orders')) {
+          database.orders.push({
+            id: values[0],
+            unit_id: values[1],
+            customer_name: values[2],
+            customer_phone: values[3],
+            items: values[4],
+            notes: values[5],
+            fulfillment: values[6],
+            delivery_address: values[7],
+            subtotal_cents: values[8],
+            status: 'pending',
+            payment_status: 'pending',
+            created_at: values[9],
+          });
+          return { meta: { changes: 1 } };
+        }
+        if (query.startsWith('DELETE FROM order_rate_limits')) {
+          database.orderRateLimits = database.orderRateLimits.filter((attempt) => attempt.attempted_at >= values[0]);
+          return { meta: { changes: 1 } };
+        }
+        if (query.startsWith('INSERT INTO order_rate_limits')) {
+          database.orderRateLimits.push({ ip_hash: values[0], attempted_at: values[1] });
+          return { meta: { changes: 1 } };
+        }
         if (query.includes('INSERT INTO admin_google_account')) {
           if (!database.linkedGoogleAdmin) {
             database.linkedGoogleAdmin = {
@@ -248,6 +305,7 @@ test('root serves the generic template and only created slugs resolve as stores'
     ifood_url: '',
     yooga_url: '',
     facebook_url: '',
+    delivery_origin_address: '',
   });
   const page = await worker.fetch(new Request('https://api.example.workers.dev/minha-loja'), env);
   assert.equal(page.status, 200);
@@ -335,6 +393,131 @@ test('Google sign-in config is public while login is disabled until configured',
     ADMIN_GOOGLE_EMAIL: '',
   }));
   assert.equal(missing.status, 503);
+});
+
+test('paid Maps config and quote endpoints are no longer available', async () => {
+  const config = await worker.fetch(new Request('https://api.example.workers.dev/api/maps/config', {
+    headers: { Origin: origin },
+  }), createEnv());
+  const quote = await worker.fetch(new Request('https://api.example.workers.dev/api/shipping/quote', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unitId: 'store-1', placeId: 'unused' }),
+  }), createEnv());
+  assert.equal(config.status, 404);
+  assert.equal(quote.status, 404);
+});
+
+test('pickup orders can be registered without a customer phone number', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234' });
+  env.DB.products.push({ id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 });
+  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      unitId: 'store-1',
+      customerName: 'Cliente',
+      fulfillment: 'pickup',
+      items: [{ productId: 'cake-1', quantity: 2 }],
+    }),
+  }), env);
+  assert.equal(response.status, 201);
+  const order = await response.json();
+  assert.equal(order.customerPhone, '');
+  assert.equal(order.routeUrl, '');
+  assert.equal(order.subtotalCents, 5000);
+  assert.equal(order.status, 'pending');
+  assert.equal(env.DB.orders[0].customer_phone, '');
+});
+
+test('delivery orders require an address and configured origin, then return a free Maps route link', async () => {
+  const env = createEnv();
+  const unit = { id: 'store-1', name: 'Loja', whatsapp: '5541999991234' };
+  env.DB.units.push(unit);
+  env.DB.products.push({ id: 'cake-1', name: 'Bolo', price_cents: 1200, available: 1 });
+  const submit = (body) => worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      unitId: 'store-1',
+      customerName: 'Cliente',
+      fulfillment: 'delivery',
+      items: [{ productId: 'cake-1', quantity: 2 }],
+      ...body,
+    }),
+  }), env);
+
+  const missingAddress = await submit({});
+  assert.equal(missingAddress.status, 400);
+  const missingOrigin = await submit({ address: 'Rua das Flores, Curitiba' });
+  assert.equal(missingOrigin.status, 409);
+  unit.delivery_origin_address = 'Rua de origem, Curitiba';
+  const response = await submit({
+    address: 'Rua das Flores, Curitiba',
+    addressDetails: '123, casa 2',
+    notes: 'Sem cobertura',
+    subtotalCents: 1,
+  });
+  assert.equal(response.status, 201);
+  const order = await response.json();
+  assert.equal(order.subtotalCents, 2400);
+  assert.equal(order.customerPhone, '');
+  assert.equal(order.deliveryAddress, 'Rua das Flores, Curitiba, 123, casa 2');
+  assert.equal(order.status, 'pending');
+  assert.equal('deliveryFeeCents' in order, false);
+  assert.equal('routeDistanceMeters' in order, false);
+  assert.equal(env.DB.orders.length, 1);
+  assert.equal(env.DB.orders[0].delivery_address, order.deliveryAddress);
+  assert.equal(JSON.parse(env.DB.orders[0].items)[0].lineTotalCents, 2400);
+
+  const route = new URL(order.routeUrl);
+  assert.equal(route.origin, 'https://www.google.com');
+  assert.equal(route.pathname, '/maps/dir/');
+  assert.equal(route.searchParams.get('api'), '1');
+  assert.equal(route.searchParams.get('origin'), unit.delivery_origin_address);
+  assert.equal(route.searchParams.get('destination'), order.deliveryAddress);
+  assert.equal(route.searchParams.get('travelmode'), 'driving');
+});
+
+test('invalid optional phone numbers are rejected', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234' });
+  env.DB.products.push({ id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 });
+  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      unitId: 'store-1',
+      customerName: 'Cliente',
+      customerPhone: 'telefone inválido',
+      fulfillment: 'pickup',
+      items: [{ productId: 'cake-1', quantity: 1 }],
+    }),
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal(env.DB.orders.length, 0);
+});
+
+test('order registration is rate limited without calling Maps APIs', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', whatsapp: '5541999991234' });
+  env.DB.products.push({ id: 'cake-1', name: 'Bolo', price_cents: 2500, available: 1 });
+  const submit = () => worker.fetch(new Request('https://api.example.workers.dev/api/orders', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      unitId: 'store-1',
+      customerName: 'Cliente',
+      fulfillment: 'pickup',
+      items: [{ productId: 'cake-1', quantity: 1 }],
+    }),
+  }), env);
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    assert.equal((await submit()).status, 201);
+  }
+  const limited = await submit();
+  assert.equal(limited.status, 429);
 });
 
 test('Google login rejects invalid credentials and the old password route', async () => {
@@ -428,6 +611,26 @@ test('admin can export and replace validated database backups', async () => {
     position: 0,
     art: '{}',
   });
+  env.DB.orders.push({
+    id: 'existing-order',
+    unit_id: 'existing',
+    customer_name: 'Cliente',
+    customer_phone: '5541999991234',
+    items: JSON.stringify([{
+      productId: 'existing-product',
+      name: 'Old product',
+      quantity: 1,
+      unitPriceCents: 5000,
+      lineTotalCents: 5000,
+    }]),
+    notes: '',
+    fulfillment: 'pickup',
+    delivery_address: '',
+    subtotal_cents: 5000,
+    status: 'pending',
+    payment_status: 'pending',
+    created_at: Date.now(),
+  });
   const token = await login(env);
   const headers = { Origin: origin, Authorization: `Bearer ${token}` };
 
@@ -441,6 +644,7 @@ test('admin can export and replace validated database backups', async () => {
   const exportedBackup = JSON.parse(strFromU8(exportedFiles['backup.json']));
   assert.equal(exportedBackup.format, 'la-bolaria-d1-backup');
   assert.equal(exportedBackup.tables.units[0].slug, 'existing');
+  assert.equal(exportedBackup.tables.orders[0].id, 'existing-order');
   assert.deepEqual([...exportedFiles[`images/${imageKey}`]], [...imageBytes]);
 
   const backup = {
@@ -484,6 +688,26 @@ test('admin can export and replace validated database backups', async () => {
         art: '{}',
       }],
       admin_settings: [{ key: 'default_catalog_imported', value: '1' }],
+      orders: [{
+        id: 'new-order',
+        unit_id: 'new-store-id',
+        customer_name: 'Cliente',
+        customer_phone: '',
+        items: JSON.stringify([{
+          productId: 'product-1',
+          name: 'Bolo de Cenoura',
+          quantity: 1,
+          unitPriceCents: 5000,
+          lineTotalCents: 5000,
+        }]),
+        notes: '',
+        fulfillment: 'pickup',
+        delivery_address: '',
+        subtotal_cents: 5000,
+        status: 'pending',
+        payment_status: 'pending',
+        created_at: Date.now(),
+      }],
     },
   };
   const importBackup = (data) => worker.fetch(new Request('https://api.example.workers.dev/api/admin/backup/import', {
@@ -501,17 +725,19 @@ test('admin can export and replace validated database backups', async () => {
 
   const imported = await importBackup(backup);
   assert.equal(imported.status, 200);
-  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, images: 0 });
-  assert.deepEqual(env.DB.batchQueries.slice(0, 5), [
+  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 1, images: 0 });
+  assert.deepEqual(env.DB.batchQueries.slice(0, 6), [
+    'DELETE FROM orders',
     'DELETE FROM products',
     'DELETE FROM categories',
     'DELETE FROM units',
     'DELETE FROM admin_settings',
     'DELETE FROM login_attempts',
   ]);
-  assert.equal(env.DB.batchLength, 9);
-  assert.equal(JSON.parse(env.DB.batchStatements[5].boundValues[0])[0].slug, 'nova-loja');
-  assert.equal(JSON.parse(env.DB.batchStatements[7].boundValues[0])[0].name, 'Bolo de Cenoura');
+  assert.equal(env.DB.batchLength, 11);
+  assert.equal(JSON.parse(env.DB.batchStatements[6].boundValues[0])[0].slug, 'nova-loja');
+  assert.equal(JSON.parse(env.DB.batchStatements[8].boundValues[0])[0].name, 'Bolo de Cenoura');
+  assert.equal(JSON.parse(env.DB.batchStatements[10].boundValues[0])[0].customer_phone, '');
 });
 
 test('ZIP backup restores every included image and rejects missing photos before replacing data', async () => {
@@ -572,7 +798,7 @@ test('ZIP backup restores every included image and rejects missing photos before
     [`images/${imageKey}`]: imageBytes,
   });
   assert.equal(imported.status, 200);
-  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, images: 1 });
+  assert.deepEqual((await imported.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, images: 1 });
   const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
   const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
   assert.notEqual(restoredProduct.image_key, imageKey);
@@ -629,7 +855,7 @@ test('admin imports ZIP backups in chunks and keeps restored images after replac
     body: JSON.stringify({ uploadId: upload.uploadId, size: archive.byteLength, chunks: 1 }),
   }), env);
   assert.equal(completed.status, 200);
-  assert.deepEqual((await completed.json()).imported, { units: 1, categories: 1, products: 1, images: 1 });
+  assert.deepEqual((await completed.json()).imported, { units: 1, categories: 1, products: 1, orders: 0, images: 1 });
   const productsInsert = env.DB.batchStatements.find((statement) => statement.query.startsWith('INSERT INTO products'));
   const restoredProduct = JSON.parse(productsInsert.boundValues[0])[0];
   assert.notEqual(restoredProduct.image_key, imageKey);
@@ -648,7 +874,7 @@ test('admin imports ZIP backups in chunks and keeps restored images after replac
     body: JSON.stringify({ uploadId: incompleteUpload.uploadId, size: archive.byteLength, chunks: 1 }),
   }), env);
   assert.equal(incomplete.status, 400);
-  assert.equal(env.DB.batchLength, 9);
+  assert.equal(env.DB.batchLength, 11);
   assert.deepEqual([...images.objects.keys()], [restoredProduct.image_key]);
 });
 
@@ -748,6 +974,11 @@ test('unit settings update WhatsApp and links while validating HTTPS URLs', asyn
     customLinks: [{ title: 'Cardápio', url: 'http://menu.example', icon: 'book-open' }],
   });
   assert.equal(invalidCustomLink.status, 400);
+  const invalidDeliveryOrigin = await update({
+    whatsapp: '',
+    deliveryOriginAddress: 'a'.repeat(301),
+  });
+  assert.equal(invalidDeliveryOrigin.status, 400);
   const valid = await update({
     whatsapp: '(41) 99999-1234',
     locationUrl: 'https://maps.example/agua-verde',
@@ -757,6 +988,7 @@ test('unit settings update WhatsApp and links while validating HTTPS URLs', asyn
     yoogaUrl: 'https://saibamais.yooga.com.br/',
     facebookUrl: 'https://facebook.com/agua.verde',
     customLinks: [{ title: 'Reservar', url: 'https://example.com/reservar', icon: 'calendar-days' }],
+    deliveryOriginAddress: 'Rua de origem, Curitiba',
   });
   assert.equal(valid.status, 200);
   assert.deepEqual(env.DB.lastBindings, [
@@ -768,15 +1000,23 @@ test('unit settings update WhatsApp and links while validating HTTPS URLs', asyn
     'https://saibamais.yooga.com.br/',
     'https://facebook.com/agua.verde',
     JSON.stringify([{ title: 'Reservar', url: 'https://example.com/reservar', icon: 'calendar-days' }]),
+    'Rua de origem, Curitiba',
     'store-1',
   ]);
-  env.DB.units[0].custom_links = env.DB.lastBindings.at(-2);
   const menu = await worker.fetch(new Request('https://api.example.workers.dev/api/menu', {
     headers: { Origin: origin },
   }), env);
-  assert.deepEqual((await menu.json()).units[0].customLinks, [
+  const menuData = await menu.json();
+  assert.deepEqual(menuData.units[0].customLinks, [
     { title: 'Reservar', url: 'https://example.com/reservar', icon: 'calendar-days' },
   ]);
+  assert.equal(menuData.units[0].deliveryEnabled, true);
+  assert.equal('deliveryOriginAddress' in menuData.units[0], false);
+  const privateSettings = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/units', {
+    headers: { Origin: origin, Authorization: `Bearer ${token}` },
+  }), env);
+  assert.equal(privateSettings.status, 200);
+  assert.equal((await privateSettings.json()).units[0].delivery_origin_address, 'Rua de origem, Curitiba');
 });
 
 test('products require a non-negative price and accept zero', async () => {
@@ -800,6 +1040,60 @@ test('products require a non-negative price and accept zero', async () => {
   const zeroPrice = await createProduct({ ...baseProduct, preco: 0 });
   assert.equal(zeroPrice.status, 201);
   assert.equal(env.DB.lastBindings[5], 0);
+});
+
+test('product availability can only be toggled by an admin with a boolean value', async () => {
+  const env = createEnv();
+  const product = {
+    id: '00000000-0000-4000-8000-000000000001',
+    category_id: 'bolos',
+    name: 'Bolo de Cenoura',
+    description: 'Receita da casa',
+    available: 1,
+  };
+  env.DB.products.push(product);
+  const path = `https://api.example.workers.dev/api/admin/products/${product.id}/availability`;
+  const request = (body, token) => worker.fetch(new Request(path, {
+    method: 'PATCH',
+    headers: {
+      Origin: origin,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  }), env);
+
+  const unauthenticated = await request({ available: false });
+  assert.equal(unauthenticated.status, 401);
+
+  const token = await login(env);
+  const invalid = await request({ available: 'false' }, token);
+  assert.equal(invalid.status, 400);
+  assert.equal(product.available, 1);
+
+  const notFound = await worker.fetch(new Request(
+    'https://api.example.workers.dev/api/admin/products/00000000-0000-4000-8000-000000000002/availability',
+    {
+      method: 'PATCH',
+      headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ available: false }),
+    },
+  ), env);
+  assert.equal(notFound.status, 404);
+
+  const updated = await request({ available: false }, token);
+  assert.equal(updated.status, 200);
+  assert.deepEqual(await updated.json(), { ok: true, available: false });
+  assert.equal(product.available, 0);
+  assert.equal(product.name, 'Bolo de Cenoura');
+  assert.equal(product.description, 'Receita da casa');
+  assert.deepEqual(env.DB.lastBindings, [0, product.id]);
+
+  const options = await worker.fetch(new Request(path, {
+    method: 'OPTIONS',
+    headers: { Origin: origin },
+  }), env);
+  assert.match(options.headers.get('Access-Control-Allow-Methods'), /\bPATCH\b/);
 });
 
 test('authenticated image uploads are stored in R2 and return a public URL', async () => {

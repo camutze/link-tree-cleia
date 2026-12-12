@@ -39,6 +39,9 @@ test('saving a store uses the submitted form from the delegated submit event', a
           }[selector];
         },
       }];
+      this.querySelector = (selector) => ({
+        '[data-delivery-origin]': { value: 'Rua de origem, Curitiba' },
+      })[selector];
     }
   }
   const calls = [];
@@ -71,6 +74,7 @@ test('saving a store uses the submitted form from the delegated submit event', a
     yoogaUrl: '',
     facebookUrl: '',
     customLinks: [{ title: 'Reservar', url: 'https://example.test/reservar', icon: 'calendar-days' }],
+    deliveryOriginAddress: 'Rua de origem, Curitiba',
   });
 });
 
@@ -82,6 +86,318 @@ test('admin page exposes only Google sign-in and no password recovery form', () 
   assert.doesNotMatch(html, /type="password"|id="login-form"|password-recovery-form|account-setup-form/);
   assert.match(script, /accounts\.google\.com\/gsi\/client/);
   assert.match(script, /\/api\/auth\/google/);
+  assert.doesNotMatch(html, /maps\.js|GOOGLE_MAPS/);
+  assert.match(script, /deliveryOriginAddress/);
+});
+
+test('cardapio requires an address for delivery, keeps phone optional and explains manual freight', () => {
+  const html = readFileSync(new URL('../pages/cardapio.html', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../script/cardapio.js', import.meta.url), 'utf8');
+
+  assert.match(html, /id="customer-name"/);
+  assert.match(html, /id="customer-phone"/);
+  assert.match(html, /Seu WhatsApp <span[^>]*>\(opcional\)/);
+  assert.doesNotMatch(html, /id="customer-phone"[^>]*required/);
+  assert.match(html, /id="delivery-address"/);
+  assert.match(html, /acima de 7 km/);
+  assert.match(html, /Frete a combinar com a loja/);
+  assert.doesNotMatch(html, /maps\.js|delivery-place-id|12 km|Maps API/i);
+  assert.match(script, /address\.required = deliverySelected/);
+  assert.match(script, /order\.routeUrl/);
+  assert.match(script, /Frete: a combinar com a loja/);
+  assert.match(script, /\/api\/orders/);
+  assert.match(script, /Revise e envie a mensagem no WhatsApp/);
+});
+
+test('delivery address becomes required only when delivery is selected', () => {
+  const elements = {
+    'delivery-option': { hidden: true },
+    'delivery-fields': { classList: { toggle(_className, hidden) { this.hidden = hidden; } } },
+    'bag-fulfillment': {
+      value: 'pickup',
+      addEventListener(_event, listener) { this.listener = listener; },
+    },
+    'delivery-address': { required: true, value: 'old address' },
+    'delivery-address-details': { value: 'old detail' },
+  };
+  const context = loadScript('../script/cardapio.js', {
+    URLSearchParams,
+    window: { location: { search: '' } },
+    document: {
+      addEventListener() {},
+      querySelector(selector) { return elements[selector.slice(1)]; },
+    },
+  });
+  vm.runInContext("unidades = [{ id: 'store-1', deliveryEnabled: true }]; state.unidadeId = 'store-1'", context);
+  context.setupDeliveryOption();
+
+  assert.equal(elements['delivery-option'].hidden, false);
+  assert.equal(elements['delivery-address'].required, false);
+  assert.equal(elements['delivery-address'].value, '');
+  assert.equal(elements['delivery-address-details'].value, '');
+  elements['bag-fulfillment'].value = 'delivery';
+  elements['bag-fulfillment'].listener();
+  assert.equal(elements['delivery-fields'].classList.hidden, false);
+  assert.equal(elements['delivery-address'].required, true);
+  elements['bag-fulfillment'].value = 'pickup';
+  elements['bag-fulfillment'].listener();
+  assert.equal(elements['delivery-address'].required, false);
+  assert.equal(elements['delivery-fields'].classList.hidden, true);
+});
+
+test('WhatsApp order message includes manual freight note and route without requiring a phone', () => {
+  const context = loadScript('../script/cardapio.js', {
+    URLSearchParams,
+    window: { location: { search: '' } },
+  });
+  vm.runInContext(
+    "unidades = [{ id: 'store-1', nome: 'Loja', whatsapp: '5541999991234' }]; state.unidadeId = 'store-1'",
+    context,
+  );
+  const routeUrl = 'https://www.google.com/maps/dir/?api=1&origin=Origem&destination=Destino&travelmode=driving';
+  const whatsappUrl = new URL(context.buildWhatsAppUrl({
+    id: '12345678-abcd',
+    customerName: 'Cliente',
+    customerPhone: '',
+    items: [{ quantity: 1, name: 'Bolo', unitPriceCents: 1500 }],
+    fulfillment: 'delivery',
+    deliveryAddress: 'Rua de destino, 123',
+    routeUrl,
+    subtotalCents: 1500,
+    notes: '',
+  }));
+  const message = whatsappUrl.searchParams.get('text');
+  assert.match(message, /Frete: a combinar com a loja/);
+  assert.match(message, /acima de 7 km/);
+  assert.match(message, /Rua de destino, 123/);
+  assert.ok(message.includes(routeUrl));
+  assert.doesNotMatch(message, /WhatsApp para contato|12 km|Distância pela rota/);
+});
+
+test('store landing starts Google sign-in directly and labels the store list', () => {
+  const html = readFileSync(new URL('../pages/stores.html', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../script/stores.js', import.meta.url), 'utf8');
+
+  assert.match(html, /Seja bem-vinda,/);
+  assert.match(html, /Cléia Kochem/);
+  assert.match(html, /id="google-signin-button"/);
+  assert.match(html, /id="google-signin-feedback"/);
+  assert.match(html, /id="stores-heading"[^>]*>Lojas cadastradas/);
+  assert.match(html, /script\/stores\.js\?v=3/);
+  assert.match(script, /accounts\.google\.com\/gsi\/client/);
+  assert.match(script, /\/api\/auth\/google/);
+  assert.match(script, /sessionStorage\.setItem\('labolaria-admin-token', result\.token\)/);
+  assert.match(script, /window\.location\.assign\('\/pages\/admin'\)/);
+});
+
+test('direct Google sign-in stores the verified session and opens the admin panel after success', async () => {
+  const calls = [];
+  const stored = {};
+  const context = loadScript('../script/stores.js', {
+    document: {
+      getElementById: (id) => ({
+        'store-list': { replaceChildren() {}, appendChild() {} },
+        year: { textContent: '' },
+        'google-signin-button': null,
+        'google-signin-feedback': { textContent: '', classList: { remove() {} } },
+      })[id] || null,
+      createElement: () => ({
+        classList: { remove() {} },
+        append() {},
+        set textContent(value) { this.text = value; },
+        get textContent() { return this.text || ''; },
+      }),
+    },
+    fetch: async (url, options) => {
+      if (url.endsWith('/api/menu')) return { ok: true, json: async () => ({ units: [] }) };
+      calls.push([url, options]);
+      return { ok: true, json: async () => ({ token: 'verified-session' }) };
+    },
+    AbortController: class { signal = {}; abort() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    sessionStorage: { setItem(key, value) { stored[key] = value; } },
+    window: {
+      location: {
+        origin: 'https://bolaria.example',
+        assign(path) { this.path = path; },
+      },
+    },
+  });
+
+  await context.completeStoreGoogleSignIn('google-id-token');
+
+  assert.equal(calls[0][0], 'https://bolaria.example/api/auth/google');
+  assert.equal(calls[0][1].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0][1].body), { credential: 'google-id-token' });
+  assert.equal(stored['labolaria-admin-token'], 'verified-session');
+  assert.equal(context.window.location.path, '/pages/admin');
+});
+
+test('product availability toggle updates optimistically and reverts when the request fails', async () => {
+  const context = loadScript('../script/admin.js');
+  const product = { id: 'product-1', nome: 'Bolo', disponivel: true };
+  const status = { textContent: '' };
+  const row = {
+    querySelector(selector) {
+      return selector === '[data-product-availability]' ? status : null;
+    },
+  };
+  const button = {
+    disabled: false,
+    textContent: '',
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    closest(selector) { return selector === '[data-product-row]' ? row : null; },
+  };
+  vm.runInContext(`adminState.products = [${JSON.stringify(product)}]`, context);
+  context.adminRequest = async (_path, options) => {
+    assert.deepEqual(JSON.parse(options.body), { available: false });
+    assert.equal(product.disponivel, false);
+    throw new Error('servidor indisponível');
+  };
+
+  await assert.rejects(context.toggleProductAvailability(product, button), /servidor indisponível/);
+
+  assert.equal(product.disponivel, true);
+  assert.equal(status.textContent, ' · Disponível');
+  assert.equal(button.textContent, 'Tornar indisponível');
+  assert.equal(button.attributes['aria-pressed'], 'true');
+  assert.equal(button.disabled, false);
+});
+
+test('product list renders the availability action beside Edit', () => {
+  const list = { innerHTML: '' };
+  const context = loadScript('../script/admin.js', {
+    document: {
+      addEventListener() {},
+      createElement() {
+        return {
+          set textContent(value) { this.value = value; },
+          get innerHTML() {
+            return String(this.value || '')
+              .replaceAll('&', '&amp;')
+              .replaceAll('<', '&lt;')
+              .replaceAll('>', '&gt;');
+          },
+        };
+      },
+      querySelector(selector) {
+        return selector === '#product-list' ? list : null;
+      },
+    },
+  });
+  vm.runInContext(`adminState.categories = [{ id: 'bolos', nome: 'Bolos' }]`, context);
+  vm.runInContext(`adminState.products = [{
+    id: 'product-1',
+    nome: 'Bolo',
+    categoria: 'bolos',
+    preco: 10,
+    disponivel: true,
+  }]`, context);
+
+  context.renderProductList();
+
+  assert.match(list.innerHTML, /data-edit-product="product-1"/);
+  assert.match(list.innerHTML, /data-toggle-availability="product-1"/);
+  assert.match(list.innerHTML, /Tornar indisponível/);
+});
+
+test('Linktree keeps its first actions visible on a compact mobile screen', () => {
+  const html = readFileSync(new URL('../linktree.html', import.meta.url), 'utf8');
+
+  assert.match(html, /pt-8/);
+  assert.match(html, /md:pt-20/);
+  assert.match(html, /h-24 w-24 rounded-full md:h-48 md:w-48 lg:h-56 lg:w-56/);
+  assert.match(html, /mt-5 flex w-full flex-col gap-2\.5 md:mt-12 md:gap-5/);
+  assert.match(html, /css\/style\.css\?v=5/);
+  assert.match(html, /script\/links\.js\?v=5/);
+});
+
+test('Linktree loads its logo effects only on the Linktree and respects reduced motion', () => {
+  const html = readFileSync(new URL('../linktree.html', import.meta.url), 'utf8');
+  const storesHtml = readFileSync(new URL('../pages/stores.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+
+  assert.match(html, /data-logo-motion/);
+  assert.match(html, /script\/logo-fx\.js\?v=1/);
+  assert.doesNotMatch(storesHtml, /logo-fx\.js/);
+  assert.match(css, /\.blob \{[^}]*pointer-events: none;/s);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test('logo effects react to pointer and touch, then reset smoothly', () => {
+  const listeners = new Map();
+  const frames = [];
+  const blob = {
+    style: { values: {}, setProperty(name, value) { this.values[name] = value; } },
+    getBoundingClientRect: () => ({ left: 40, top: 140, width: 40, height: 40 }),
+  };
+  const logo = {
+    style: { transform: '' },
+    getBoundingClientRect: () => ({ left: 40, top: 40, width: 80, height: 80 }),
+    animate(keyframes, options) {
+      this.entry = { keyframes, options, cancelled: false, cancel() { this.cancelled = true; } };
+      return this.entry;
+    },
+  };
+  const context = loadScript('../script/logo-fx.js', {
+    document: {
+      querySelector: () => logo,
+      querySelectorAll: () => [blob],
+    },
+    window: {
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+      addEventListener(name, callback) { listeners.set(name, callback); },
+      removeEventListener(name) { listeners.delete(name); },
+    },
+    requestAnimationFrame(callback) { frames.push(callback); return frames.length; },
+    cancelAnimationFrame() {},
+  });
+
+  assert.equal(typeof context.initializeLogoEffects, 'function');
+  assert.equal(logo.entry.options.duration, 650);
+  assert.equal(listeners.get('pointermove') !== undefined, true);
+
+  listeners.get('pointermove')({ clientX: 60, clientY: 100, pointerType: 'mouse' });
+  assert.notEqual(logo.style.transform, '');
+  while (frames.length) frames.shift()();
+  assert.match(blob.style.values['--blob-translate'], /px [1-9][0-9.]*px$/);
+
+  listeners.get('pointerleave')({});
+  while (frames.length) frames.shift()();
+  assert.equal(blob.style.values['--blob-translate'], '0.00px 0.00px');
+  assert.equal(logo.style.transform, '');
+
+  listeners.get('pointerdown')({ clientX: 60, clientY: 100, pointerType: 'touch' });
+  assert.notEqual(logo.style.transform, '');
+  listeners.get('pointerup')({ pointerType: 'touch' });
+  while (frames.length) frames.shift()();
+  assert.equal(logo.style.transform, '');
+});
+
+test('logo effects stay inactive when reduced motion is requested', () => {
+  let listenerCount = 0;
+  const logo = {
+    style: { transform: '' },
+    animate() { assert.fail('Entry animation must be disabled'); },
+  };
+  const context = loadScript('../script/logo-fx.js', {
+    document: {
+      querySelector: () => logo,
+      querySelectorAll: () => [{ style: { setProperty() {} } }],
+    },
+    window: {
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      addEventListener() { listenerCount += 1; },
+      removeEventListener() {},
+    },
+    requestAnimationFrame() { assert.fail('Animation frames must not be scheduled'); },
+    cancelAnimationFrame() {},
+  });
+
+  assert.equal(listenerCount, 0);
+  assert.equal(logo.style.transform, '');
 });
 
 test('Linktree renders only links with a non-empty URL', () => {
@@ -140,8 +456,16 @@ test('store selector renders large links to each configured store slug', () => {
     appendChild(child) { this.children.push(child); },
   };
   const document = {
-    getElementById: () => container,
-    createElement: (tagName) => ({ tagName }),
+    getElementById: (id) => ['store-list', 'year'].includes(id) ? container : null,
+    createElement: (tagName) => ({
+      tagName,
+      children: [],
+      append(...children) { this.children.push(...children); },
+      setAttribute(name, value) { this[name] = value; },
+      className: '',
+      set textContent(value) { this.text = value; },
+      get textContent() { return this.text || this.children.map((child) => child.textContent).join(''); },
+    }),
   };
   const context = loadScript('../script/stores.js', {
     document,
@@ -158,9 +482,9 @@ test('store selector renders large links to each configured store slug', () => {
   ]);
 
   assert.equal(container.children.length, 2);
-  assert.deepEqual(container.children.map(({ href, textContent }) => [href, textContent]), [
-    ['/centro', 'Loja Centro'],
-    ['/sao-jose', 'Loja São José'],
+  assert.deepEqual(container.children.map((link) => [link.href, link.textContent, link['aria-label']]), [
+    ['/centro', 'Loja CentroVer loja e cardápio↗', 'Visitar Loja Centro'],
+    ['/sao-jose', 'Loja São JoséVer loja e cardápio↗', 'Visitar Loja São José'],
   ]);
 });
 

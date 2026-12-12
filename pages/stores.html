@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#96B08A" />
-  <title>Escolha sua loja · La Bolaria</title>
+  <meta name="description" content="Seja bem-vinda à La Bolaria. Encontre uma loja e acesse seu cardápio." />
+  <title>Lojas cadastradas · La Bolaria</title>
   <link rel="icon" href="../favicon.ico" sizes="any" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -31,17 +32,71 @@
   </script>
   <link rel="stylesheet" href="../css/style.css?v=3" />
 </head>
-<body class="min-h-screen bg-bolaria-cream font-sans text-bolaria-forest">
-  <main class="mx-auto flex min-h-screen w-full max-w-2xl flex-col justify-center px-5 py-12">
-    <header class="mb-8 text-center">
-      <p class="text-sm font-semibold uppercase tracking-[0.2em] text-bolaria-olive">La Bolaria</p>
-      <h1 class="mt-2 font-serif text-3xl font-semibold text-bolaria-oliveDark sm:text-4xl">Escolha sua loja</h1>
+<body class="relative min-h-screen overflow-x-hidden bg-bolaria-cream font-sans text-bolaria-forest">
+  <div class="hero-wave pointer-events-none absolute inset-x-0 top-0 h-[27rem] md:h-[31rem]"></div>
+  <span class="blob left-[6%] top-32 h-16 w-16 bg-bolaria-gold/35" aria-hidden="true"></span>
+  <span class="blob right-[8%] top-24 h-24 w-24 bg-white/25" aria-hidden="true"></span>
+  <div class="bg-dots pointer-events-none absolute inset-x-0 top-80 bottom-0"></div>
+
+  <main class="relative mx-auto flex min-h-screen w-full max-w-6xl flex-col px-5 pb-8 pt-6 md:px-8 md:pt-8">
+    <header class="flex items-center justify-between gap-4">
+      <a href="/" class="flex items-center gap-3 rounded-full text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white" aria-label="La Bolaria — página inicial">
+        <img src="../src/logo.png" alt="" width="52" height="52" class="h-12 w-12 rounded-full bg-white p-0.5 shadow-md ring-2 ring-white/70" />
+        <span class="font-serif text-xl font-semibold tracking-wide sm:text-2xl">La Bolaria</span>
+      </a>
+      <span class="hidden rounded-full border border-white/35 bg-white/15 px-4 py-2 text-xs font-semibold tracking-wide text-white backdrop-blur sm:inline-flex">
+        BOLOS MINEIROS COM SABOR DE CASA
+      </span>
     </header>
-    <div id="store-list" class="grid gap-4" aria-live="polite">
-      <p class="text-center text-bolaria-forest/70">Carregando lojas...</p>
-    </div>
+
+    <section class="relative mt-4 overflow-hidden rounded-[2rem] bg-white/95 shadow-xl shadow-bolaria-forest/15 ring-1 ring-white/70 md:mt-10">
+      <div class="pointer-events-none absolute -right-14 -top-20 h-56 w-56 rounded-full bg-bolaria-creamWarm/70 blur-2xl" aria-hidden="true"></div>
+      <div class="relative grid items-center gap-8 px-6 py-6 sm:px-9 sm:py-10 md:grid-cols-[minmax(0,1fr)_auto] md:px-12 md:py-12">
+        <div>
+          <p class="inline-flex items-center gap-2 rounded-full bg-bolaria-sageLight px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-bolaria-forest sm:text-[11px] sm:tracking-[0.18em]">
+            <span class="h-2 w-2 rounded-full bg-bolaria-gold"></span>
+            Que alegria ter você aqui
+          </p>
+          <h1 class="mt-3 max-w-2xl font-serif text-3xl font-semibold leading-tight text-bolaria-oliveDark sm:mt-5 sm:text-4xl md:text-5xl">
+            Seja bem-vinda,
+            <span class="block text-bolaria-olive">Cléia Kochem</span>
+          </h1>
+          <p class="mt-2 max-w-xl text-sm leading-relaxed text-bolaria-forest/75 sm:mt-4 sm:text-base">
+            Escolha uma de nossas lojas e encontre o cardápio, os endereços e os canais de atendimento.
+          </p>
+          <div id="google-signin-button" class="mt-4 min-h-12 w-full sm:mt-6" aria-label="Autenticar com Google"></div>
+          <p id="google-signin-feedback" class="mt-2 hidden text-sm text-red-800" role="status" aria-live="polite"></p>
+          <p class="mt-1 pl-4 text-xs text-bolaria-forest/60 sm:mt-2">Acesso administrativo protegido pela sua Conta Google</p>
+        </div>
+        <div class="relative mx-auto hidden w-fit md:mr-2 md:block">
+          <span class="absolute -left-4 top-4 h-10 w-10 rounded-full bg-bolaria-gold/50 blur-sm" aria-hidden="true"></span>
+          <span class="absolute -bottom-2 -right-4 h-14 w-14 rounded-full bg-bolaria-sage/45 blur-sm" aria-hidden="true"></span>
+          <div class="relative rounded-full bg-white p-2.5 shadow-xl shadow-bolaria-forest/20 ring-1 ring-bolaria-sage/25">
+            <img src="../src/logo.png" alt="Logo La Bolaria" width="184" height="184" class="h-32 w-32 rounded-full sm:h-40 sm:w-40 md:h-44 md:w-44" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="relative mt-8 flex-1 sm:mt-12" aria-labelledby="stores-heading">
+      <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <p class="text-xs font-bold uppercase tracking-[0.2em] text-bolaria-goldDark">Encontre sua unidade</p>
+          <h2 id="stores-heading" class="mt-1 font-serif text-3xl font-semibold text-bolaria-oliveDark sm:text-4xl">Lojas cadastradas</h2>
+        </div>
+        <p class="max-w-md text-sm leading-relaxed text-bolaria-forest/70">Cada loja tem seus próprios links e atendimento. Toque em uma unidade para conhecer.</p>
+      </div>
+      <div id="store-list" class="mt-5 grid gap-4 sm:grid-cols-2" aria-live="polite">
+        <p class="rounded-2xl bg-white/80 px-5 py-6 text-center text-sm text-bolaria-forest/70 ring-1 ring-bolaria-sage/20 sm:col-span-2">Carregando lojas...</p>
+      </div>
+    </section>
+
+    <footer class="relative mt-10 flex flex-col items-center justify-between gap-3 border-t border-bolaria-sage/20 pt-5 text-center text-xs text-bolaria-forest/55 sm:flex-row sm:text-left">
+      <p>© <span id="year"></span> La Bolaria · Curitiba/PR</p>
+      <p>Feito com carinho e tradição mineira <span class="text-[#B05A6A]">♥</span></p>
+    </footer>
   </main>
-  <script src="../script/config.js"></script>
-  <script src="../script/stores.js?v=1"></script>
+  <script src="../script/config.js?v=2"></script>
+  <script src="../script/stores.js?v=3"></script>
 </body>
 </html>

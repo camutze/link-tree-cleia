@@ -84,6 +84,7 @@ body {
   border-radius: 999px;
   filter: blur(2px);
   pointer-events: none;
+  translate: var(--blob-translate, 0 0);
 }
 
 /* Faixa creme quente (como as seções do site oficial) */
@@ -165,6 +166,10 @@ body {
 .fade-in-up.floaty {
   animation: fadeInUp 0.6s ease-out forwards, floaty 5s ease-in-out 0.6s infinite;
 }
+.logo-motion {
+  transition: transform 220ms ease-out;
+  transform-origin: center;
+}
 
 /* ---------- Cards do cardápio ---------- */
 .menu-card {
@@ -233,6 +238,7 @@ body {
   html { scroll-behavior: auto; }
   .fade-in-up { animation: none; opacity: 1; }
   .floaty, .fade-in-up.floaty, .steam, .pop, .hero-wave { animation: none; opacity: 1; }
+  .logo-motion { transition: none; }
   .menu-card, .menu-card .cake-art, .drawer, .backdrop { transition: none; }
 }
 
