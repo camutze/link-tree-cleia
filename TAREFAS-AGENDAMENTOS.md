@@ -27,7 +27,7 @@ O plano completo, para tirar dúvidas, é o [PLANO-AGENDAMENTOS.md](./PLANO-AGEN
    - reaplique migrations.
 9. Travou, ou o código não bate com o cartão? Pare e descreva o problema ao usuário em vez de improvisar.
 
-**Andamento (12/12/2026):** T01 a T22 feitas e publicadas. Cardápio, painel (agenda das lojas, lista "Agendados", botão do Google Agenda) e PDF prontos; a agenda segue desligada em todas as lojas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. Próxima: T23 (conferência final; o pedido de teste em produção precisa de autorização).
+**Andamento (12/12/2026):** T01 a T22 feitas e publicadas. Cardápio, painel (agenda das lojas, lista "Agendados", botão do Google Agenda) e PDF prontos; a agenda segue desligada em todas as lojas. A migration 0014 foi aplicada em produção, com backup antes em `~/backups-la-bolaria/d1-antes-0014-2026-12-12.sql`. T23: a conferência local (passo 1) foi feita em 12/12/2026 com o D1 local, a 390 px: escolha de data, item sob encomenda travando em "Agendar", faixa esgotada (o 2º pedido recebeu 409), formulário da agenda, lista "Agendados" e PDF. Falta o passo 2 (produção, com autorização) e o 3 (documentação).
 
 O agendamento começa **desligado** em todas as lojas. Por isso publicar no meio do caminho não muda nada para o cliente.
 
