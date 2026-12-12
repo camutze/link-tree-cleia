@@ -1,4 +1,12 @@
 const adminApiUrl = window.LABOLARIA_API_URL?.trim().replace(/\/+$/, '') || '';
+function readStoredOrderSort() {
+  try {
+    return globalThis.localStorage?.getItem('labolaria-order-sort') === 'newest' ? 'newest' : 'oldest';
+  } catch {
+    return 'oldest';
+  }
+}
+
 const adminState = {
   token: sessionStorage.getItem('labolaria-admin-token') || '',
   categories: [],
@@ -6,6 +14,7 @@ const adminState = {
   units: [],
   orders: [],
   orderView: 'pending',
+  orderSort: readStoredOrderSort(),
   receiptLinks: {},
   editingProductId: '',
   imageKey: '',
@@ -346,6 +355,20 @@ function buildOrderApprovalMessage(order) {
   return lines.join('\n');
 }
 
+function sortOrders(orders, direction) {
+  const sign = direction === 'newest' ? -1 : 1;
+  return [...orders].sort((a, b) => sign * ((a.createdAt - b.createdAt) || a.id.localeCompare(b.id)));
+}
+
+function orderDayLabel(timestamp, now = new Date()) {
+  const date = new Date(timestamp);
+  const dayStart = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const diffDays = Math.round((dayStart(now) - dayStart(date)) / 86400000);
+  if (diffDays === 0) return 'Hoje';
+  if (diffDays === 1) return 'Ontem';
+  return date.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
 function renderOrders() {
   const list = admin$('#orders-list');
   if (!adminState.orders.length) {
@@ -355,7 +378,14 @@ function renderOrders() {
     return;
   }
 
-  list.innerHTML = adminState.orders.map((order) => {
+  let currentDay = '';
+  list.innerHTML = sortOrders(adminState.orders, adminState.orderSort).map((order) => {
+    const day = orderDayLabel(order.createdAt);
+    const dayHeading = day !== currentDay
+      ? `<h3 class="pt-2 text-sm font-semibold capitalize text-bolaria-forest/70">${escapeAdminHtml(day)}</h3>`
+      : '';
+    currentDay = day;
+    const time = new Date(order.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const message = order.status === 'approved' ? buildOrderApprovalMessage(order) : '';
     const receiptLink = adminState.receiptLinks[order.id];
     const whatsappUrl = order.customerPhone
@@ -407,11 +437,11 @@ function renderOrders() {
     const total = order.fulfillment === 'delivery' && order.deliveryFeeCents != null
       ? `<p><span class="font-semibold">Total:</span> ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}</p>`
       : '';
-    return `
+    return `${dayHeading}
       <article data-order-row="${escapeAdminHtml(order.id)}" class="rounded-2xl border border-bolaria-sage/25 p-4 md:p-5">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h3 class="font-semibold">${escapeAdminHtml(order.customerName)} <span class="font-normal text-bolaria-forest/60">· ${escapeAdminHtml(order.unitName)}</span></h3>
+            <h3 class="font-semibold"><time datetime="${escapeAdminHtml(new Date(order.createdAt).toISOString())}" class="mr-1 rounded-lg bg-bolaria-sageLight px-2 py-0.5 text-sm">${escapeAdminHtml(time)}</time> ${escapeAdminHtml(order.customerName)} <span class="font-normal text-bolaria-forest/60">· ${escapeAdminHtml(order.unitName)}</span></h3>
             <p class="mt-1 text-xs text-bolaria-forest/65">Pedido #${escapeAdminHtml(order.id.slice(0, 8))} · ${new Date(order.createdAt).toLocaleString('pt-BR')}</p>
           </div>
           <span class="rounded-full bg-bolaria-sageLight px-3 py-1 text-xs font-semibold">${orderStatusLabel(order.status)}</span>
@@ -986,6 +1016,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     const button = event.target.closest('[data-order-view]');
     if (!button) return;
     refreshOrders(button.dataset.orderView).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#order-sort').value = adminState.orderSort;
+  admin$('#order-sort').addEventListener('change', (event) => {
+    adminState.orderSort = event.target.value === 'newest' ? 'newest' : 'oldest';
+    try {
+      localStorage.setItem('labolaria-order-sort', adminState.orderSort);
+    } catch {
+      // Preferência apenas local; sem armazenamento, vale até recarregar.
+    }
+    renderOrders();
   });
   admin$('#refresh-orders').addEventListener('click', () => {
     refreshOrders().catch((error) => showFeedback(error.message, true));

@@ -364,6 +364,10 @@ function renderUnitDetails() {
     : 'WhatsApp da unidade não cadastrado';
 }
 
+function selectedFulfillment() {
+  return $('#bag-fulfillment').querySelector('input[name="fulfillment"]:checked')?.value || 'pickup';
+}
+
 function setupDeliveryOption() {
   const unit = unidadeAtiva();
   const option = $('#delivery-option');
@@ -371,13 +375,16 @@ function setupDeliveryOption() {
   const fulfillment = $('#bag-fulfillment');
   const address = $('#delivery-address');
   option.hidden = !unit.deliveryEnabled;
-  const updateDeliveryFields = () => {
-    const deliverySelected = fulfillment.value === 'delivery' && unit.deliveryEnabled;
+  if (!unit.deliveryEnabled) fulfillment.querySelector('input[value="pickup"]').checked = true;
+  const updateDeliveryFields = (event) => {
+    const deliverySelected = selectedFulfillment() === 'delivery' && unit.deliveryEnabled;
     fields.classList.toggle('hidden', !deliverySelected);
     address.required = deliverySelected;
     if (!deliverySelected) {
       address.value = '';
       $('#delivery-address-details').value = '';
+    } else if (event) {
+      address.focus();
     }
   };
   fulfillment.addEventListener('change', updateDeliveryFields);
@@ -643,7 +650,7 @@ function bindEvents() {
 
 async function submitOrder() {
   if (orderSubmitting || !bagCount() || !unidadeAtiva().whatsapp) return;
-  const fulfillment = $('#bag-fulfillment').value;
+  const fulfillment = selectedFulfillment();
   const customerName = $('#customer-name').value.trim();
   const customerPhone = $('#customer-phone').value.trim();
   if (!customerName) {

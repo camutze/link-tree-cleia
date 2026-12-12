@@ -200,6 +200,9 @@ test('cardapio requires an address for delivery, keeps phone optional and explai
   assert.match(html, /Seu WhatsApp <span[^>]*>\(opcional\)/);
   assert.doesNotMatch(html, /id="customer-phone"[^>]*required/);
   assert.match(html, /id="delivery-address"/);
+  assert.doesNotMatch(html, /<select id="bag-fulfillment"/);
+  assert.match(html, /type="radio" name="fulfillment" value="pickup" checked/);
+  assert.match(html, /id="delivery-option"[^>]*hidden[\s\S]*?type="radio" name="fulfillment" value="delivery"/);
   assert.match(html, /acima de 7 km/);
   assert.match(html, /Frete a combinar com a loja/);
   assert.doesNotMatch(html, /maps\.js|delivery-place-id|12 km|Maps API/i);
@@ -216,9 +219,20 @@ test('delivery address becomes required only when delivery is selected', () => {
     'delivery-fields': { classList: { toggle(_className, hidden) { this.hidden = hidden; } } },
     'bag-fulfillment': {
       value: 'pickup',
+      radios: { pickup: { checked: true }, delivery: { checked: false } },
       addEventListener(_event, listener) { this.listener = listener; },
+      querySelector(selector) {
+        if (selector.includes(':checked')) {
+          const value = Object.keys(this.radios).find((key) => this.radios[key].checked);
+          return value ? { value } : null;
+        }
+        return this.radios[selector.match(/value="(\w+)"/)[1]];
+      },
+      select(value) {
+        for (const key of Object.keys(this.radios)) this.radios[key].checked = key === value;
+      },
     },
-    'delivery-address': { required: true, value: 'old address' },
+    'delivery-address': { required: true, value: 'old address', focus() { this.focused = true; } },
     'delivery-address-details': { value: 'old detail' },
   };
   const context = loadScript('../script/cardapio.js', {
@@ -236,12 +250,13 @@ test('delivery address becomes required only when delivery is selected', () => {
   assert.equal(elements['delivery-address'].required, false);
   assert.equal(elements['delivery-address'].value, '');
   assert.equal(elements['delivery-address-details'].value, '');
-  elements['bag-fulfillment'].value = 'delivery';
-  elements['bag-fulfillment'].listener();
+  elements['bag-fulfillment'].select('delivery');
+  elements['bag-fulfillment'].listener({ type: 'change' });
   assert.equal(elements['delivery-fields'].classList.hidden, false);
   assert.equal(elements['delivery-address'].required, true);
-  elements['bag-fulfillment'].value = 'pickup';
-  elements['bag-fulfillment'].listener();
+  assert.equal(elements['delivery-address'].focused, true);
+  elements['bag-fulfillment'].select('pickup');
+  elements['bag-fulfillment'].listener({ type: 'change' });
   assert.equal(elements['delivery-address'].required, false);
   assert.equal(elements['delivery-fields'].classList.hidden, true);
 });
@@ -809,4 +824,23 @@ test('failed ZIP chunk uploads trigger server-side cleanup', async () => {
     '/api/admin/backup/import/chunk/00000000-0000-4000-8000-000000000001/0',
     '/api/admin/backup/import/cancel/00000000-0000-4000-8000-000000000001',
   ]);
+});
+
+test('admin orders are sorted by time and grouped by day', () => {
+  const context = loadScript('../script/admin.js');
+  const orders = [
+    { id: 'b', createdAt: new Date(2026, 11, 12, 15, 30).getTime() },
+    { id: 'a', createdAt: new Date(2026, 11, 11, 9, 0).getTime() },
+    { id: 'c', createdAt: new Date(2026, 11, 12, 8, 5).getTime() },
+  ];
+  assert.deepEqual([...context.sortOrders(orders, 'oldest')].map((order) => order.id), ['a', 'c', 'b']);
+  assert.deepEqual([...context.sortOrders(orders, 'newest')].map((order) => order.id), ['b', 'c', 'a']);
+  assert.equal(orders[0].id, 'b', 'sorting must not mutate the loaded list');
+  const now = new Date(2026, 11, 12, 20, 0);
+  assert.equal(context.orderDayLabel(orders[0].createdAt, now), 'Hoje');
+  assert.equal(context.orderDayLabel(orders[1].createdAt, now), 'Ontem');
+  assert.match(context.orderDayLabel(new Date(2026, 11, 1).getTime(), now), /01\/12\/2026/);
+
+  const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
+  assert.match(html, /id="order-sort"[\s\S]*value="oldest"[\s\S]*value="newest"/);
 });

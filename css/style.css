@@ -201,6 +201,40 @@ body {
   opacity: 0.45;
 }
 
+/* Retirada ou entrega no checkout */
+.fulfillment-option {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.625rem 0.75rem;
+  border: 2px solid rgba(61, 82, 55, 0.2);
+  border-radius: 0.875rem;
+  background: white;
+  color: var(--bolaria-forest, #3D5237);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+}
+.fulfillment-option[hidden] {
+  display: none;
+}
+.fulfillment-option:hover {
+  border-color: #688048;
+}
+.fulfillment-option:has(input:checked) {
+  border-color: #688048;
+  background: #688048;
+  color: white;
+}
+.fulfillment-option:has(input:focus-visible) {
+  outline: 2px solid #3D5237;
+  outline-offset: 2px;
+}
+
 /* Chips de filtro: cada categoria com sua cor (--chip) */
 .chip {
   --chip: var(--bolaria-olive);

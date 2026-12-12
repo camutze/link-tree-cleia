@@ -30,7 +30,7 @@
       },
     };
   </script>
-  <link rel="stylesheet" href="../css/style.css?v=7" />
+  <link rel="stylesheet" href="../css/style.css?v=8" />
 </head>
 <body class="min-h-screen bg-bolaria-cream font-sans text-bolaria-forest">
   <header class="border-b border-bolaria-sage/20 bg-white">
@@ -63,13 +63,19 @@
           <div>
             <h2 id="orders-heading" class="font-serif text-2xl font-semibold">Pedidos</h2>
             <p class="mt-1 text-sm text-bolaria-forest/70">Aprovação, rejeição e cancelamento exigem uma ação manual. Mensagens de confirmação não são enviadas automaticamente.</p>
-            <p class="mt-1 text-xs text-bolaria-forest/60">Até 100 pedidos por lista; os pendentes aparecem do mais antigo para o mais novo.</p>
+            <p class="mt-1 text-xs text-bolaria-forest/60">Até 100 pedidos por lista, separados por dia e ordenados pelo horário do pedido.</p>
           </div>
           <button id="refresh-orders" type="button" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Atualizar pedidos</button>
         </div>
         <div id="order-filters" class="mt-4 flex flex-wrap gap-2" aria-label="Filtrar pedidos">
           <button type="button" data-order-view="pending" aria-pressed="true" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white">Pendentes</button>
           <button type="button" data-order-view="history" aria-pressed="false" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Histórico</button>
+          <label for="order-sort" class="ml-auto flex items-center gap-2 text-sm font-semibold">Ordem
+            <select id="order-sort" class="rounded-full border border-bolaria-sage/40 bg-white px-3 py-2 text-sm font-normal">
+              <option value="oldest">Mais antigos primeiro</option>
+              <option value="newest">Mais recentes primeiro</option>
+            </select>
+          </label>
         </div>
         <div id="orders-list" class="mt-4 space-y-3" aria-live="polite"></div>
       </section>
@@ -203,6 +209,6 @@
   </main>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/admin.js?v=14"></script>
+  <script src="../script/admin.js?v=15"></script>
 </body>
 </html>

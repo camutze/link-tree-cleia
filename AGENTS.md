@@ -21,6 +21,7 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 - Painel de pedidos pendentes/histórico, decisões humanas e mensagem de aprovação manual; migration 0010 aplicada e funcionalidade publicada.
 - PDF térmico de 80 mm para pedido aprovado ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)), com link assinado por HMAC (`SESSION_SECRET`) válido por 7 dias e sem tabela no D1. Cancelar o pedido invalida o PDF.
 - Cardápio 100% alimentado pelo cadastro: sem catálogo fixo no código e sem ilustrações geradas; produto sem foto mostra o ícone e a cor da categoria. A rota `/api/admin/seed` foi removida. As colunas `products.art` e `categories.shape` são legadas (gravadas como `{}`/`NULL`, mantidas por compatibilidade de backup).
+- Tamanhos de produto (`product_variants`, migration 0011): `/api/menu` expõe `tamanhos`; com tamanhos, `products.price_cents` guarda o menor preço. A sacola usa a chave `produto|tamanho`.
 
 ## Produção — última verificação em 2026-12-12
 
@@ -53,37 +54,30 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 
 Regra de cada etapa: decisões de produto confirmadas → testes (`npm test`) → `?v=N` atualizado → commit e push → autorização explícita → deploy → conferência em produção. Marque `[x]` só depois da conferência em produção.
 
-### Concluído
+### Concluído (conferido em produção)
 
 - [x] Painel e acesso: disponibilidade rápida, seletor de lojas, layout mobile, login Google direto.
 - [x] Efeitos visuais: animação da logo e bolinhas interativas com `prefers-reduced-motion`.
 - [x] Pedidos sem API paga: retirada/entrega com endereço livre, frete a combinar, subtotal no Worker, rate limit e backup (migration 0009).
 - [x] Decisões administrativas: pendentes/histórico, aprovar/rejeitar/cancelar com confirmação humana, frete combinado (migration 0010).
-- [x] PDF térmico de 80 mm com link de 7 dias (publicado em 12/12/2026; código recuperado e commitado depois).
+- [x] PDF térmico de 80 mm com link de 7 dias (publicado em 12/12/2026 sem commit; recuperado do bundle da Cloudflare, testado e commitado).
+- [x] Reconciliação e limpeza (12/12/2026): sem catálogo fixo nem ilustrações SVG, sem `/api/admin/seed`, `arte`/`forma` fora de `/api/menu`; corrigidos sacola apagada em falha de rede, `?categoria=` ignorado e botão “Falar no WhatsApp” sem estilo; testes sem números fixos de `?v=N`; `deploy:worker` exige árvore limpa.
+- [x] Tamanhos no cardápio (12/12/2026, migration 0011): um produto com tamanhos escolhidos ao adicionar (até 10, cada um com preço e disponibilidade); pedido exige e cobra o tamanho (“Produto · Tamanho”); editor no painel com atalho Baby/Médio/Grande; backup inclui `product_variants`. Catálogo oficial carregado: 11 categorias, 116 produtos, 165 tamanhos (combinações “-” omitidas). Backups do D1 na máquina do desenvolvedor: `~/backups-la-bolaria/d1-antes-cardapio-2026-12-12.sql` e `d1-antes-tamanhos-2026-12-12.sql`.
 
-### Etapa A — Reconciliação e limpeza (código pronto, aguardando commit/deploy)
+### Etapa A — Ajustes pedidos pela loja (código pronto; aguardando commit/deploy autorizado)
 
-- [x] Recuperar no repositório o PDF que estava só em produção; testes de token (expiração, adulteração, outro pedido, outro segredo, pedido cancelado) e da interface.
-- [x] Cardápio: remover catálogo fixo (~80 bolos), gerador de ilustrações SVG e rota `/api/admin/seed`; produto sem foto usa ícone da categoria; `arte`/`forma` saem de `/api/menu`.
-- [x] Corrigir: falha de rede no cardápio apagava a sacola salva; link `?categoria=` era ignorado; botão “Falar no WhatsApp” tinha `class` duplicado e ficava sem estilo.
-- [x] Testes de UI deixam de fixar números de `?v=N`; `deploy:worker` exige árvore limpa.
-- [ ] Commit, push, deploy autorizado e conferência de `/<slug>`, `/pages/cardapio?unidade=…`, `/pages/admin` e de um PDF real.
+- [x] Checkout: “Como deseja receber?” virou dois botões (Retirar na loja / Entrega); ao escolher Entrega, os campos de endereço aparecem e recebem o foco. Sem entrega configurada na loja, só aparece Retirar.
+- [x] Painel de pedidos: lista separada por dia (Hoje, Ontem, data) com o horário em destaque e seletor “Mais antigos/Mais recentes primeiro” (padrão: mais antigos, ordem de atendimento; preferência salva no navegador).
+- [ ] Publicar e conferir em produção (sem migration).
 
 ### Etapa B — Validação com a loja (pequena, sem código)
 
-- [ ] Imprimir um PDF real na impressora térmica de 80 mm e ajustar margens/fonte se necessário.
-- [ ] Cadastrar foto em todos os produtos; revisar ícones e cores das categorias (agora são o visual de quem não tem foto).
-
-### Etapa B2 — Tamanhos no cardápio (publicado em 12/12/2026)
-
-O catálogo oficial foi primeiro cadastrado como um produto por tamanho; a Cleia quer **um produto com opções de tamanho escolhidas ao adicionar**. Backups do D1 (máquina do desenvolvedor): `~/backups-la-bolaria/d1-antes-cardapio-2026-12-12.sql` e `d1-antes-tamanhos-2026-12-12.sql`.
-
-- [x] Migration `0011_product_variants.sql`: tabela `product_variants` (nome, preço, disponibilidade, posição; `UNIQUE(product_id, name)`, `ON DELETE CASCADE`). Com tamanhos, `products.price_cents` guarda o menor preço (“a partir de”).
-- [x] Worker: `/api/menu` expõe `tamanhos`; criar/editar produto aceita até 10 tamanhos e preserva ids existentes; pedido exige `variantId` válido e disponível e cobra o preço do tamanho (nome do item: “Produto · Tamanho”); backup ZIP exporta/valida/restaura `product_variants` (backups antigos continuam aceitos).
-- [x] Painel: editor de tamanhos no formulário (atalho Baby/Médio/Grande); lista mostra “N tamanhos · a partir de”.
-- [x] Cardápio: seletor de tamanho no card; sacola por produto+tamanho; tamanhos indisponíveis aparecem desabilitados.
-- [x] Aplicar 0011 no D1 remoto, publicar e substituir o catálogo por 116 produtos/165 tamanhos (script gerado a partir da lista oficial; combinações “-” omitidas).
-- [ ] Extras do cardápio impresso (café, copo, sacola, vela) ficaram fora por não terem preço; cadastrar quando houver valores.
+- [ ] Fazer um pedido real com dois tamanhos do mesmo bolo, conferir sacola/WhatsApp/painel e rejeitá-lo depois.
+- [ ] Gerar e imprimir um PDF real na impressora térmica de 80 mm; ajustar margens/fonte se necessário.
+- [ ] Cadastrar foto em todos os produtos; revisar ícones e cores das categorias (são o visual de quem não tem foto).
+- [ ] Extras do cardápio impresso (café, copo, sacola, vela): cadastrar quando houver preços.
+- [ ] Remover as 2 fotos órfãs de produtos de teste no R2 (opcional).
+- [ ] Atualizar o remoto do git para `git@github.com:camutze/la-bolaria.git` (o GitHub avisa que o repositório mudou de endereço).
 
 ### Etapa C — Dívida técnica (média, sem mudança de comportamento)
 
