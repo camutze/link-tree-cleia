@@ -73,6 +73,19 @@ class MockDatabase {
               })),
           };
         }
+        if (query.includes('FROM orders') && query.includes('orders.scheduled_date >= ?')) {
+          return {
+            results: database.orders
+              .filter((order) => ['pending', 'approved'].includes(order.status) && order.scheduled_date
+                && order.scheduled_date >= values[0])
+              .sort((left, right) => left.scheduled_date.localeCompare(right.scheduled_date)
+                || left.scheduled_slot.localeCompare(right.scheduled_slot) || left.created_at - right.created_at)
+              .map((order) => {
+                const unit = database.units.find((item) => item.id === order.unit_id);
+                return { ...order, unit_name: unit?.name || '', unit_schedule_config: unit?.schedule_config };
+              }),
+          };
+        }
         if (query.includes('FROM orders') && query.includes('JOIN units')) {
           const history = query.includes("orders.status IN ('approved'");
           return {
@@ -2130,4 +2143,30 @@ test('T10: admin orders carry the schedule fields and label', async () => {
   assert.deepEqual([byId.a.scheduledDate, byId.a.scheduledSlot, byId.a.scheduledLabel], ['2026-12-19', '09-12', 'sáb 19/12 · 9h–12h']);
   assert.equal(byId.b.scheduledLabel, 'seg 21/12 · 15h–18h');
   assert.deepEqual([byId.c.scheduledDate, byId.c.scheduledSlot, byId.c.scheduledLabel], [null, null, '']);
+});
+
+test('T11: the scheduled view lists pending and approved orders from today on, in agenda order', async () => {
+  const { addDays, brasiliaToday } = await import('../cloudflare/schedule.mjs');
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja', schedule_config: SCHEDULE_ON });
+  const today = brasiliaToday().date;
+  const scheduled = (id, status, date, slot) => ({ ...makeOrderRecord({ id, status }), scheduled_date: date, scheduled_slot: slot });
+  env.DB.orders.push(
+    scheduled('a2', 'approved', addDays(today, 1), '15-18'),
+    scheduled('a1', 'pending', addDays(today, 1), '09-12'),
+    scheduled('a0', 'approved', today, '15-18'),
+    scheduled('old', 'approved', addDays(today, -1), '09-12'),
+    scheduled('rej', 'rejected', addDays(today, 2), '09-12'),
+    makeOrderRecord({ id: 'asap' }),
+  );
+  const token = await login(env);
+  const list = (view) => worker.fetch(new Request(`https://api.example.workers.dev/api/admin/orders?view=${view}`, {
+    headers: { Origin: origin, Authorization: `Bearer ${token}` },
+  }), env);
+  const response = await list('scheduled');
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).orders.map((order) => order.id), ['a0', 'a1', 'a2']);
+  const invalid = await list('outra');
+  assert.equal(invalid.status, 400);
+  assert.match((await invalid.json()).error, /agendados/);
 });

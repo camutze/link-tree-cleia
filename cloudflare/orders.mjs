@@ -455,27 +455,32 @@ function orderForAdmin(order) {
 export async function handleOrdersAdmin(request, env, url, origin, secret) {
   if (url.pathname === '/api/admin/orders' && request.method === 'GET') {
     const view = url.searchParams.get('view') || 'pending';
-    if (!['pending', 'history'].includes(view)) {
-      return responseJson({ error: 'Selecione a lista de pedidos pendentes ou do histórico.' }, 400, origin);
-    }
-    const result = await env.DB.prepare(
-      view === 'pending'
-        ? `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
-           FROM orders JOIN units ON units.id = orders.unit_id
+    const select = `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
+           FROM orders JOIN units ON units.id = orders.unit_id`;
+    let statement;
+    if (view === 'pending') {
+      statement = env.DB.prepare(`${select}
            WHERE orders.status = 'pending'
-           ORDER BY orders.created_at, orders.id LIMIT 100`
-        : `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
-           FROM orders JOIN units ON units.id = orders.unit_id
+           ORDER BY orders.created_at, orders.id LIMIT 100`);
+    } else if (view === 'history') {
+      statement = env.DB.prepare(`${select}
            WHERE orders.status IN ('approved', 'rejected', 'cancelled') AND orders.closed_at IS NULL
-           ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`,
-    ).all();
+           ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`);
+    } else if (view === 'scheduled') {
+      // Encomendas de hoje em diante (horário de Brasília), na ordem da agenda.
+      statement = env.DB.prepare(`${select}
+           WHERE orders.status IN ('pending', 'approved') AND orders.scheduled_date >= ?
+           ORDER BY orders.scheduled_date, orders.scheduled_slot, orders.created_at LIMIT 200`)
+        .bind(brasiliaToday().date);
+    } else {
+      return responseJson({ error: 'Selecione a lista de pedidos pendentes, agendados ou do histórico.' }, 400, origin);
+    }
+    const result = await statement.all();
     return responseJson({
       orders: (result.results || []).map(orderForAdmin),
     }, 200, origin);
   }
 
-  // Fechar caixa: tira do histórico todos os pedidos já decididos e devolve-os para o CSV.
-  // Pendentes ficam; nada é apagado do banco.
   // Fechar caixa em duas etapas, para nada ser apagado sem ter ido para um CSV:
   // 1) `close` marca todos os pedidos decididos (inclusive de fechamentos cuja limpeza falhou)
   //    com o mesmo `closed_at` e os devolve para o painel gerar o CSV;
