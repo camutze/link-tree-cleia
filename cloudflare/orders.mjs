@@ -388,7 +388,7 @@ export async function handleOrderReceipt(env, url, origin, orderId) {
   if (tokenResult !== 'valid') return responseJson({ error: 'O link do PDF é inválido.' }, 404, origin, NO_STORE);
 
   const order = await env.DB.prepare(
-    `SELECT orders.*, units.name AS unit_name
+    `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
      FROM orders JOIN units ON units.id = orders.unit_id
      WHERE orders.id = ?`,
   ).bind(orderId).first();
@@ -444,6 +444,11 @@ function orderForAdmin(order) {
     createdAt: order.created_at,
     number: formatOrderNumber(order.created_at),
     statusUpdatedAt: order.status_updated_at,
+    scheduledDate: order.scheduled_date ?? null,
+    scheduledSlot: order.scheduled_slot ?? null,
+    scheduledLabel: order.scheduled_date
+      ? scheduledLabel(normalizeScheduleConfig(order.unit_schedule_config), order.scheduled_date, order.scheduled_slot)
+      : '',
   };
 }
 
@@ -455,11 +460,11 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
     }
     const result = await env.DB.prepare(
       view === 'pending'
-        ? `SELECT orders.*, units.name AS unit_name
+        ? `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
            FROM orders JOIN units ON units.id = orders.unit_id
            WHERE orders.status = 'pending'
            ORDER BY orders.created_at, orders.id LIMIT 100`
-        : `SELECT orders.*, units.name AS unit_name
+        : `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
            FROM orders JOIN units ON units.id = orders.unit_id
            WHERE orders.status IN ('approved', 'rejected', 'cancelled') AND orders.closed_at IS NULL
            ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`,
@@ -483,7 +488,7 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
     ).bind(closedAt).run();
     const [closed, pending] = await Promise.all([
       env.DB.prepare(
-        `SELECT orders.*, units.name AS unit_name
+        `SELECT orders.*, units.name AS unit_name, units.schedule_config AS unit_schedule_config
          FROM orders JOIN units ON units.id = orders.unit_id
          WHERE orders.closed_at = ?
          ORDER BY orders.created_at, orders.id`,

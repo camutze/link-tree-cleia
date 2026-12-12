@@ -69,6 +69,7 @@ class MockDatabase {
               .map((order) => ({
                 ...order,
                 unit_name: database.units.find((unit) => unit.id === order.unit_id)?.name || '',
+                unit_schedule_config: database.units.find((unit) => unit.id === order.unit_id)?.schedule_config,
               })),
           };
         }
@@ -82,6 +83,7 @@ class MockDatabase {
               .map((order) => ({
                 ...order,
                 unit_name: database.units.find((unit) => unit.id === order.unit_id)?.name || '',
+                unit_schedule_config: database.units.find((unit) => unit.id === order.unit_id)?.schedule_config,
               })),
           };
         }
@@ -102,7 +104,7 @@ class MockDatabase {
         if (query.includes('FROM orders JOIN units') && query.includes('WHERE orders.id = ?')) {
           const order = database.orders.find((item) => item.id === values[0]);
           const unit = order && database.units.find((item) => item.id === order.unit_id);
-          return order && unit ? { ...order, unit_name: unit.name } : null;
+          return order && unit ? { ...order, unit_name: unit.name, unit_schedule_config: unit.schedule_config } : null;
         }
         if (query.includes('FROM orders WHERE id = ?')) {
           const order = database.orders.find((item) => item.id === values[0]);
@@ -2107,4 +2109,25 @@ test('T09: the last slot vacancy goes to only one of two orders', async () => {
   assert.equal((await postOrder(env, body)).status, 201);
   assert.equal((await postOrder(env, { items: body.items })).status, 201);
   assert.equal(env.DB.orders.length, 3);
+});
+
+test('T10: admin orders carry the schedule fields and label', async () => {
+  const env = createEnv();
+  const config = JSON.stringify({ ...JSON.parse(SCHEDULE_ON), slots: [{ id: '09-12', capacity: 5 }] });
+  env.DB.units.push({ id: 'store-1', name: 'Loja', schedule_config: config });
+  env.DB.orders.push(
+    { ...makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }), scheduled_date: '2026-12-19', scheduled_slot: '09-12' },
+    // Faixa que saiu da config continua legível pelo id.
+    { ...makeOrderRecord({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }), scheduled_date: '2026-12-21', scheduled_slot: '15-18' },
+    makeOrderRecord({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }),
+  );
+  const token = await login(env);
+  const response = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=pending', {
+    headers: { Origin: origin, Authorization: `Bearer ${token}` },
+  }), env);
+  const { orders } = await response.json();
+  const byId = Object.fromEntries(orders.map((order) => [order.id[0], order]));
+  assert.deepEqual([byId.a.scheduledDate, byId.a.scheduledSlot, byId.a.scheduledLabel], ['2026-12-19', '09-12', 'sáb 19/12 · 9h–12h']);
+  assert.equal(byId.b.scheduledLabel, 'seg 21/12 · 15h–18h');
+  assert.deepEqual([byId.c.scheduledDate, byId.c.scheduledSlot, byId.c.scheduledLabel], [null, null, '']);
 });
