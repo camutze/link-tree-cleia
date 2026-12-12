@@ -9,6 +9,7 @@ Site da La Bolaria em `https://cleia.camutze.com`. Funciona num Worker da Cloudf
   - É o mesmo para todas as lojas e sai só do cadastro feito no painel.
   - Tem busca, categorias, fotos e tamanhos com preço próprio.
   - A sacola permite retirar na loja ou receber em casa.
+  - O cliente pode pedir "o quanto antes" ou agendar dia e horário, quando a loja liga a agenda. Produtos sob encomenda exigem agendamento.
   - O pedido vai para o WhatsApp da loja, com o link "Vendedor, clique para aprovar".
 - **Painel (`/pages/admin`):** entra só com a conta Google autorizada e tem três abas:
   - **Pedidos:**
@@ -16,9 +17,10 @@ Site da La Bolaria em `https://cleia.camutze.com`. Funciona num Worker da Cloudf
     - frete combinado ou grátis;
     - mensagem de aprovação para o WhatsApp;
     - PDF térmico de 80 mm, com QR code da rota na entrega;
+    - pedidos agendados (encomendas) numa lista própria, com botão "Adicionar ao Google Agenda";
     - fechar caixa: baixa um CSV e depois apaga do banco os pedidos fechados.
   - **Cardápio:** produtos, tamanhos, fotos, disponibilidade rápida e categorias.
-  - **Lojas e backup:** links de cada loja, apagar loja e backup ZIP do banco com as fotos.
+  - **Lojas e backup:** links e agenda de encomendas de cada loja, apagar loja e backup ZIP do banco com as fotos.
 
 Pagamento online e chaves pagas do Google Maps estão fora do escopo.
 
@@ -34,4 +36,4 @@ npm run deploy:worker  # publica; recusa se houver alteração sem commit
 Antes de mexer no projeto, leia o [AGENTS.md](./AGENTS.md). Ele traz as regras de publicação, as decisões de produto, a arquitetura e o mapa de arquivos.
 
 - O que falta fazer: [TAREFAS.md](./TAREFAS.md).
-- Próxima funcionalidade, os pedidos agendados: [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md).
+- Publicar em outro domínio ou outra conta da Cloudflare: [IMPLANTACAO.md](./IMPLANTACAO.md).

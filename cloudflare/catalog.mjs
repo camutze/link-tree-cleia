@@ -157,7 +157,7 @@ export async function getMenu(env, apiOrigin) {
         facebookUrl: row.facebook_url,
         customLinks,
         deliveryEnabled: Boolean(row.delivery_origin_address?.trim()),
-        // Agenda de encomendas sem os limites de vagas (PLANO-AGENDAMENTOS.md).
+        // Agenda de encomendas sem os limites de vagas.
         agenda: publicScheduleConfig(normalizeScheduleConfig(row.schedule_config)),
       };
     }),

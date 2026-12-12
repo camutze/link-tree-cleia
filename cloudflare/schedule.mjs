@@ -1,5 +1,5 @@
 // Regras dos pedidos agendados (encomendas). Funções puras, sem D1: o Worker, o PDF e os
-// testes importam daqui. Plano completo em PLANO-AGENDAMENTOS.md.
+// testes importam daqui. Visão geral no AGENTS.md (Pedidos › Agendamento).
 //
 // Datas são strings 'AAAA-MM-DD' no horário de Brasília. Faixas têm id 'HH-HH' (ex.: '09-12').
 

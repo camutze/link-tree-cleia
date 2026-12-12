@@ -1,6 +1,6 @@
 # Guia para agentes
 
-Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Leia também o [TAREFAS.md](./TAREFAS.md), com o que falta fazer, e o plano da tarefa que for implementar. Responda em português, salvo pedido em outro idioma.
+Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Leia também o [TAREFAS.md](./TAREFAS.md), com o que falta fazer. Para publicar o projeto em outro domínio ou outra conta da Cloudflare, siga o [IMPLANTACAO.md](./IMPLANTACAO.md). Responda em português, salvo pedido em outro idioma.
 
 ## Regras de trabalho
 
@@ -42,7 +42,12 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
   - Aprovar ou rejeitar é sempre decisão humana explícita.
   - Abrir o link "Para a loja aprovar" (`/pages/admin?aprovar=<id>`) com a conta Google vinculada conta como decisão humana. Retirada é aprovada na hora. Entrega abre o pedido pedindo o frete, que pode ser um valor ou "frete grátis".
   - A referência de 7 km é só orientação para a loja conferir; não há cálculo de distância nem recusa automática.
-- **Fechar caixa:** o painel baixa o CSV e **depois apaga do banco** os pedidos fechados; o CSV passa a ser o registro deles. Pendentes nunca são tocados.
+- **Pedidos agendados (encomendas):**
+  - Cada loja liga ou desliga a própria agenda no painel; o padrão é desligada. Em 12/12/2026 a HAUER foi ligada com a configuração padrão, e a aguaverde segue desligada.
+  - O cliente escolhe "O quanto antes" ou "Agendar" (dia e faixa com vaga). Agendar exige WhatsApp.
+  - Produto "sob encomenda" obriga o agendamento. A antecedência exigida é a maior entre a da loja e a dos itens.
+  - O Google Agenda é só um link gratuito ("Adicionar ao Google Agenda"). A sincronização automática é opcional e está descrita no [TAREFAS.md](./TAREFAS.md).
+- **Fechar caixa:** o painel baixa o CSV e **depois apaga do banco** os pedidos fechados; o CSV passa a ser o registro deles. Pendentes nunca são tocados, nem encomendas aprovadas para depois de hoje (elas fecham no caixa do dia delas ou depois).
 - **Apagar loja:** apaga também todos os pedidos dela. Só acontece depois de digitar o nome e de uma segunda confirmação com a contagem de pedidos (`?pedidos=apagar`). Sugira um backup antes.
 - **Fora do escopo:** pagamento online.
 
@@ -77,7 +82,8 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
   - o pedido nasce `pending`;
   - o link de rota do Google Maps é gratuito e não precisa de chave.
 - **Número exibido:** DDMMHHMMSS do `created_at` no horário de Brasília (`formatOrderNumber`). O UUID continua sendo a chave.
-- **Painel (`GET /api/admin/orders?view=pending|history`):**
+- **Painel (`GET /api/admin/orders?view=pending|scheduled|history`):**
+  - `scheduled` lista pendentes e aprovados com data de hoje em diante, na ordem da agenda (data, faixa, chegada);
   - `POST …/<id>/approve|reject|cancel`;
   - a aprovação de entrega exige `deliveryFeeCents`, que pode ser 0.
 - **PDF térmico de 80 mm** ([cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs)):
@@ -94,6 +100,16 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
   - usa `;`, vírgula decimal, BOM e CRLF;
   - começa com o cabeçalho "La Bolaria — <loja> — Fechamento de caixa", a pessoa do caixa (perguntada e lembrada no `localStorage`; não vai para o D1), as contagens, os agendados e o total aprovado;
   - já tem a coluna "Agendado para".
+- **Agendamento** ([cloudflare/schedule.mjs](./cloudflare/schedule.mjs), migration 0014):
+  - colunas `orders.scheduled_date` (`AAAA-MM-DD`, Brasília) e `scheduled_slot` (`HH-HH`); `products.made_to_order` e `lead_time_hours`; `units.schedule_config` (JSON; `{}` = padrão desligado). `calendar_event_id` e `calendar_sync_error` estão reservadas para a sincronização opcional;
+  - `GET /api/units/<id>/agenda?itens=a,b` devolve os dias e faixas com vagas (sem cache). `GET|PUT /api/admin/units/<id>/agenda` lê e salva a configuração completa, com os limites;
+  - a vaga é garantida no próprio `INSERT … SELECT … WHERE (contagem) < limite`: dois pedidos na última vaga dão um 201 e um 409. Pedidos rejeitados e cancelados liberam a vaga;
+  - a data agendada aparece na mensagem do cliente, na mensagem de aprovação, no PDF (faixa "AGENDADO"), no CSV e no link do Google Agenda (`ctz=America/Sao_Paulo`).
+  - cuidados:
+    - toda data do Worker passa por `brasiliaToday` e `slotStartEpoch`; nunca use `new Date().getDate()`;
+    - não conte as vagas numa query e grave em outra: use o `INSERT` condicional;
+    - remover uma faixa ou bloquear uma data não cancela pedidos já marcados; o rótulo cai para o id da faixa;
+    - a regra do fechamento tem teste próprio (T12 em `tests/cloudflare-worker.test.mjs`); um erro ali apaga encomendas futuras.
 - **WhatsApp:** links com mensagem usam `https://api.whatsapp.com/send?phone=…&text=…`. Não use `wa.me`: o redirecionamento dele troca emojis por "�".
 
 **Backup** ([cloudflare/backup.mjs](./cloudflare/backup.mjs))
@@ -103,9 +119,9 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
 
 **Painel**
 - Uma página com três abas, cada uma com endereço próprio:
-  - `#pedidos`, a principal;
+  - `#pedidos`, a principal, com as listas Pendentes, Agendados e Histórico;
   - `#cardapio`: produtos, busca, novo produto e categorias;
-  - `#lojas`: lojas e backup.
+  - `#lojas`: lojas (cada uma com a "📅 Agenda de encomendas") e backup.
 - Os avisos aparecem numa faixa flutuante no topo (`showFeedback`).
 
 ## Arquivos principais
@@ -115,7 +131,7 @@ Referência técnica única do projeto. Leia antes de alterar qualquer coisa. Le
 - [cloudflare/catalog.mjs](./cloudflare/catalog.mjs): cardápio, categorias, produtos, tamanhos e fotos. [cloudflare/units.mjs](./cloudflare/units.mjs): lojas.
 - [cloudflare/orders.mjs](./cloudflare/orders.mjs): pedidos, decisões, fechamento e link do PDF. [cloudflare/order-receipt.mjs](./cloudflare/order-receipt.mjs): PDF, número do pedido e QR code.
 - [cloudflare/backup.mjs](./cloudflare/backup.mjs) e [cloudflare/backup-archive.mjs](./cloudflare/backup-archive.mjs): backup e formato ZIP.
-- [cloudflare/schedule.mjs](./cloudflare/schedule.mjs): regras puras dos pedidos agendados (parte 1 do [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md)). Usado por catálogo, lojas, pedidos e backup; o andamento está no [TAREFAS-AGENDAMENTOS.md](./TAREFAS-AGENDAMENTOS.md).
+- [cloudflare/schedule.mjs](./cloudflare/schedule.mjs): regras puras dos pedidos agendados (datas em Brasília, antecedência, vagas, validação da agenda). Usado por catálogo, lojas, pedidos, PDF e backup.
 - [cloudflare/migrations/](./cloudflare/migrations/): schema do D1.
 - [pages/stores.html](./pages/stores.html) e [script/stores.js](./script/stores.js): página inicial e login direto.
 - [linktree.html](./linktree.html) e [script/links.js](./script/links.js): Linktree.

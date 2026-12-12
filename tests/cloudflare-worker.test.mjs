@@ -1891,7 +1891,7 @@ test('order number is DDMMHHMMSS in Brasília time', async () => {
   assert.equal(formatOrderNumber(Date.UTC(2026, 0, 2, 2, 59, 59)), '0101235959');
 });
 
-/* ---------- Pedidos agendados (TAREFAS-AGENDAMENTOS.md) ---------- */
+/* ---------- Pedidos agendados ---------- */
 
 const SCHEDULE_ON = JSON.stringify({
   enabled: true,

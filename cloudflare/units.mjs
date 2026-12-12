@@ -54,7 +54,7 @@ export async function handleUnitsAdmin(request, env, url, origin) {
     return responseJson({ id: created.id, slug: created.slug }, 201, origin);
   }
 
-  // Agenda de encomendas da loja (PLANO-AGENDAMENTOS.md). O GET devolve a config completa,
+  // Agenda de encomendas da loja. O GET devolve a config completa,
   // com as vagas de cada faixa, que o /api/menu público não mostra.
   const unitAgendaMatch = url.pathname.match(/^\/api\/admin\/units\/([a-z0-9-]+)\/agenda$/i);
   if (unitAgendaMatch && request.method === 'GET') {

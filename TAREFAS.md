@@ -17,20 +17,23 @@ Tamanho: **P** = horas, **M** = um dia, **G** = vários dias.
   - conferir se o banco ficou só com os pendentes.
 - [ ] Cadastrar foto nos produtos (115 de 116 estão sem foto) e revisar os ícones e as cores das categorias, que são o visual de quem não tem foto.
 
-## 2. Pedidos agendados e Google Agenda (G)
+## 2. Sincronização automática com o Google Agenda (opcional, M)
 
-O plano completo, dividido em 10 partes, está em [PLANO-AGENDAMENTOS.md](./PLANO-AGENDAMENTOS.md) (seção 13). Para um agente com pouco contexto, a mesma coisa está quebrada em 23 cartões pequenos (T01 a T23) em [TAREFAS-AGENDAMENTOS.md](./TAREFAS-AGENDAMENTOS.md). Antes da parte 3, confirmar com o usuário as decisões da seção 2 do plano, ou seguir com os padrões.
+Os pedidos agendados estão prontos (ver o histórico). Hoje o painel tem o link gratuito "Adicionar ao Google Agenda", um clique por pedido. A sincronização automática só deve ser feita **se o usuário pedir**, porque exige configuração no Google Cloud.
 
-1. [x] Regras puras (`cloudflare/schedule.mjs` + testes).
-2. [ ] Migration 0014 (backup do D1 antes).
-3. [ ] Worker: catálogo e lojas (menu, produto sob encomenda, agenda da loja).
-4. [ ] Worker: pedidos públicos (agenda com vagas, pedido agendado com vaga garantida).
-5. [ ] Worker: painel e fechamento (lista Agendados, fechamento que preserva encomendas futuras, PDF).
-6. [ ] Backup v3.
-7. [ ] Cardápio: "Para quando?".
-8. [ ] Painel: agenda da loja e produto sob encomenda.
-9. [ ] Painel: pedidos agendados e botão do Google Agenda.
-10. [ ] Conferência final em produção e documentação.
+**Configuração**
+- No mesmo projeto do login atual:
+  - tela de consentimento publicada em "Produção" (em "Teste", o refresh token expira em 7 dias);
+  - escopo `https://www.googleapis.com/auth/calendar.events`;
+  - redirect `https://<domínio>/api/admin/google-calendar/callback`.
+- `GOOGLE_CLIENT_SECRET` com `wrangler secret put`, nunca no código.
+
+**Fluxo**
+1. [ ] "Conectar Google Agenda" no painel dispara o OAuth com código de autorização (`access_type=offline`, `prompt=consent`). O callback confere se o `sub` é o da conta vinculada.
+2. [ ] O refresh token vai para uma nova tabela `google_calendar` (migration 0015), **criptografado** com AES-GCM e chave derivada (HKDF) do `SESSION_SECRET`.
+3. [ ] O Worker cria a agenda "Encomendas La Bolaria" e guarda o id dela.
+4. [ ] O evento acompanha o pedido: aprovar um pedido agendado cria o evento (`orders.calendar_event_id`); cancelar remove. Uma falha do Google não desfaz a decisão: o erro vai para `orders.calendar_sync_error` e o painel mostra "Tentar de novo".
+5. [ ] Token revogado: o painel mostra "Reconectar Google Agenda".
 
 ## 3. Motoboys e rotas (futuro, G)
 
@@ -62,6 +65,13 @@ Ideia da loja: uma aba **Motoboys** para cadastrar nome e WhatsApp de cada motob
 Detalhes no `git log`.
 
 - **12/12/2026**
+  - **Pedidos agendados (encomendas), migration 0014:**
+    - "Para quando?" no cardápio, com dias e faixas com vaga e "esgotado";
+    - produto sob encomenda e agenda de cada loja no painel;
+    - lista "Agendados", etiqueta 📅, data na mensagem, no PDF e no CSV;
+    - botão "Adicionar ao Google Agenda";
+    - fechar caixa preserva encomendas futuras; backup v3;
+    - testado em produção na HAUER (pedido de teste aprovado, conferido e cancelado); a agenda da HAUER ficou ligada.
   - **Pedidos:**
     - número DDMMHHMMSS;
     - PDF automático ao aprovar;
