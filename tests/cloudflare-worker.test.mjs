@@ -1725,6 +1725,11 @@ test('admin can delete a store without orders and gets 409 when orders exist', a
       { id: 'unit-busy', name: 'Loja Com Pedido', slug: 'loja-com-pedido' },
     );
     db.orders.push({ id: 'order-1', unit_id: 'unit-busy', status: 'pending' });
+    db.units.push({ id: 'unit-closed', name: 'Loja Fechada', slug: 'loja-fechada' });
+    db.orders.push(
+      { id: 'order-2', unit_id: 'unit-closed', status: 'approved', closed_at: 1 },
+      { id: 'order-3', unit_id: 'unit-closed', status: 'rejected', closed_at: 1 },
+    );
     const originalPrepare = db.prepare.bind(db);
     db.prepare = (query) => {
       const stmt = originalPrepare(query);
@@ -1735,7 +1740,8 @@ test('admin can delete a store without orders and gets 409 when orders exist', a
           bind(unitId) { boundUnitId = unitId; return this; },
           get boundValues() { return [boundUnitId]; },
           async first() {
-            return db.orders.some((order) => order.unit_id === boundUnitId) ? { found: 1 } : null;
+            const orders = db.orders.filter((order) => order.unit_id === boundUnitId);
+            return { total: orders.length, closed: orders.filter((order) => order.closed_at != null).length };
           },
         };
       }
@@ -1769,7 +1775,13 @@ test('admin can delete a store without orders and gets 409 when orders exist', a
 
     const busy = await del('unit-busy');
     assert.equal(busy.status, 409);
-    assert.equal((await busy.json()).error, 'Esta loja tem pedidos e não pode ser apagada.');
+    assert.equal((await busy.json()).error, 'Esta loja tem 1 pedido(s) e não pode ser apagada, para não perder o histórico.');
+
+    // Caixa fechado: os pedidos saem do histórico, mas a loja continua com pedidos.
+    const closed = await del('unit-closed');
+    assert.equal(closed.status, 409);
+    assert.match((await closed.json()).error, /^Esta loja tem 2 pedido\(s\) \(todos já fechados no caixa; eles saem do histórico, mas continuam guardados\)/);
+    assert.equal(db.units.some((unit) => unit.id === 'unit-closed'), true);
 
     const deleted = await del('unit-empty');
     assert.equal(deleted.status, 200);

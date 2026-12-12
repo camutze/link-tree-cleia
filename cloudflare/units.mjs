@@ -118,10 +118,20 @@ export async function handleUnitsAdmin(request, env, url, origin) {
     const unitId = unitMatch[1];
     const unit = await env.DB.prepare('SELECT id FROM units WHERE id = ?').bind(unitId).first();
     if (!unit) return responseJson({ error: 'Unidade não encontrada.' }, 404, origin);
-    const existingOrder = await env.DB.prepare('SELECT 1 AS found FROM orders WHERE unit_id = ? LIMIT 1')
-      .bind(unitId).first();
-    if (existingOrder) {
-      return responseJson({ error: 'Esta loja tem pedidos e não pode ser apagada.' }, 409, origin);
+    const existingOrders = await env.DB.prepare(
+      'SELECT COUNT(*) AS total, COALESCE(SUM(closed_at IS NOT NULL), 0) AS closed FROM orders WHERE unit_id = ?',
+    ).bind(unitId).first();
+    const totalOrders = Number(existingOrders?.total || 0);
+    if (totalOrders > 0) {
+      // Pedidos de caixa fechado saem do histórico do painel, mas continuam no banco: o aviso
+      // diz isso para não parecer que a loja está vazia.
+      const closedOrders = Number(existingOrders?.closed || 0);
+      const closedNote = closedOrders
+        ? ` (${closedOrders === totalOrders ? (totalOrders === 1 ? 'já fechado' : 'todos já fechados') : `${closedOrders} já fechado(s)`} no caixa; eles saem do histórico, mas continuam guardados)`
+        : '';
+      return responseJson({
+        error: `Esta loja tem ${totalOrders} pedido(s)${closedNote} e não pode ser apagada, para não perder o histórico.`,
+      }, 409, origin);
     }
     try {
       await env.DB.batch([
