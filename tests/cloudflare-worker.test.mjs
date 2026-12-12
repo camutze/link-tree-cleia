@@ -164,10 +164,15 @@ class MockDatabase {
           });
           return { meta: { changes: 1 } };
         }
+        if (query.startsWith('DELETE FROM orders') && query.includes('WHERE closed_at = ?')) {
+          const before = database.orders.length;
+          database.orders = database.orders.filter((order) => order.closed_at !== values[0] || order.status === 'pending');
+          return { meta: { changes: before - database.orders.length } };
+        }
         if (query.startsWith('UPDATE orders SET closed_at = ?')) {
           let changes = 0;
           for (const order of database.orders) {
-            if (!order.closed_at && order.status !== 'pending') {
+            if (order.status !== 'pending') {
               order.closed_at = values[0];
               changes += 1;
             }
@@ -714,10 +719,27 @@ test('closing the register returns decided orders for the CSV and removes them f
   assert.equal(body.pendingCount, 1);
   assert.ok(Number.isSafeInteger(body.closedAt));
 
-  // Nada é apagado: os pedidos continuam no banco, só saem do histórico; o pendente fica.
+  // Antes da limpeza: saem do histórico, mas continuam no banco; o pendente fica.
   assert.equal(env.DB.orders.length, 3);
   const history = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=history', { headers }), env);
   assert.deepEqual((await history.json()).orders, []);
+
+  // Se a limpeza não acontecer, o próximo fechamento inclui esses pedidos de novo.
+  const again = await (await closeRequest(headers)).json();
+  assert.deepEqual(again.orders.map((order) => order.status), ['approved', 'rejected']);
+
+  const purge = (body) => worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders/purge', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }), env);
+  assert.equal((await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders/purge', {
+    method: 'POST', headers: { Origin: origin }, body: '{}',
+  }), env)).status, 401);
+  assert.equal((await purge({})).status, 400);
+  // Limpar um fechamento antigo não apaga nada (os pedidos agora são do fechamento novo).
+  assert.deepEqual(await (await purge({ closedAt: body.closedAt === again.closedAt ? 1 : body.closedAt })).json(), { deleted: 0 });
+  assert.deepEqual(await (await purge({ closedAt: again.closedAt })).json(), { deleted: 2 });
+  assert.equal(env.DB.orders.length, 1);
+  assert.equal(env.DB.orders[0].status, 'pending');
   const pending = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=pending', { headers }), env);
   assert.equal((await pending.json()).orders.length, 1);
 

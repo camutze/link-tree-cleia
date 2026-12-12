@@ -1132,13 +1132,26 @@ test('closing the register downloads a Brazilian Excel CSV and refreshes the lis
     createdAt: Date.UTC(2026, 11, 12, 19), scheduledDate: '2026-12-20', scheduledSlot: '09-12',
   }];
   const requests = [];
-  context.adminRequest = async (path) => { requests.push(path); return { closedAt: Date.UTC(2026, 11, 12, 22, 5), orders, pendingCount: 1 }; };
+  const purgeBodies = [];
+  let purgeFails = false;
+  context.adminRequest = async (path, options) => {
+    requests.push(path);
+    if (path === '/api/admin/orders/purge') {
+      purgeBodies.push(JSON.parse(options.body));
+      if (purgeFails) throw new Error('falha de rede');
+      return { deleted: 2 };
+    }
+    return { closedAt: Date.UTC(2026, 11, 12, 22, 5), orders, pendingCount: 1 };
+  };
   context.refreshOrders = async () => { context.refreshed = true; };
   context.showFeedback = (message) => feedback.push(message);
   const button = { disabled: false };
 
   await context.closeRegister(button);
-  assert.deepEqual(requests, ['/api/admin/orders/close']);
+  // Primeiro fecha e baixa o CSV; só depois apaga exatamente aquele fechamento.
+  assert.deepEqual(requests, ['/api/admin/orders/close', '/api/admin/orders/purge']);
+  assert.deepEqual(purgeBodies, [{ closedAt: Date.UTC(2026, 11, 12, 22, 5) }]);
+  assert.match(context.confirmation, /APAGAR esses pedidos do banco/);
   assert.match(prompts[0][0], /Nome de quem está fechando o caixa/);
   assert.equal(prompts[0][1], '');
   assert.match(context.confirmation, /em nome de Maria da Silva\?/);
@@ -1166,9 +1179,18 @@ test('closing the register downloads a Brazilian Excel CSV and refreshes the lis
   assert.equal(lines[1], '"1212153045";"12/12/2026";"15:30";"";"Hauer";"\'=HYPERLINK(""x"")";"5541999991234";"Aprovado";"Entrega";"Rua ""A"", 1";"2x Bolo · Médio";"90,00";"8,75";"98,75";"sem açúcar"');
   assert.match(lines[2], /^"1212160000";"12\/12\/2026";"16:00";"20\/12\/2026 9h–12h";"Hauer"/);
   assert.match(lines[2], /"Retirada";"";"1x Broa";"12,00";"";"12,00";""$/);
-  assert.match(feedback.at(-1), /Caixa fechado por Maria da Silva: 2 pedido\(s\) no CSV, 1 aprovado\(s\) somando R\$\s*98,75\. 1 pedido\(s\) pendente/);
+  assert.match(feedback.at(-1), /apagados do banco\. 1 pedido\(s\) pendente/);
+  assert.match(feedback.at(-1), /Caixa fechado por Maria da Silva: 2 pedido\(s\) no CSV, 1 aprovado\(s\) somando R\$\s*98,75\. Os pedidos foram apagados do banco\. 1 pedido\(s\) pendente/);
   assert.equal(context.refreshed, true);
   assert.equal(button.disabled, false);
+
+  // Falha ao apagar: o CSV já foi baixado e o aviso explica que entram no próximo fechamento.
+  purgeFails = true;
+  downloads.length = 0;
+  await context.closeRegister(button);
+  assert.equal(downloads.length, 2, 'CSV baixado mesmo assim');
+  assert.match(feedback.at(-1), /não foi possível apagá-los do banco \(falha de rede\); eles entram de novo no próximo fechamento/);
+  purgeFails = false;
 
   // Cancelar o nome ou deixar em branco não fecha o caixa; o último nome vem sugerido.
   requests.length = 0;

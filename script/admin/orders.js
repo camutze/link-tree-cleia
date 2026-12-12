@@ -449,7 +449,7 @@ async function closeRegister(button) {
     return;
   }
   globalThis.localStorage?.setItem('labolaria-cashier-name', cashier);
-  if (!window.confirm(`Fechar o caixa em nome de ${cashier}?\n\nVai baixar um CSV com os pedidos do histórico (aprovados, rejeitados e cancelados) e limpar o histórico do painel. Pedidos pendentes continuam na lista. Os dados não são apagados: continuam no backup.`)) return;
+  if (!window.confirm(`Fechar o caixa em nome de ${cashier}?\n\nVai baixar um CSV com os pedidos do histórico (aprovados, rejeitados e cancelados) e depois APAGAR esses pedidos do banco de dados. Guarde o CSV: ele passa a ser o único registro deles. Pedidos pendentes continuam na lista.`)) return;
   button.disabled = true;
   try {
     const result = await adminRequest('/api/admin/orders/close', { method: 'POST', body: JSON.stringify({}) });
@@ -469,7 +469,15 @@ async function closeRegister(button) {
     );
     const approved = result.orders.filter((order) => order.status === 'approved');
     const approvedTotal = approved.reduce((sum, order) => sum + order.subtotalCents + (order.deliveryFeeCents || 0), 0);
-    showFeedback(`Caixa fechado por ${cashier}: ${result.orders.length} pedido(s) no CSV, ${approved.length} aprovado(s) somando ${formatAdminCurrency(approvedTotal)}.${pendingNote}`);
+    const summary = `Caixa fechado por ${cashier}: ${result.orders.length} pedido(s) no CSV, ${approved.length} aprovado(s) somando ${formatAdminCurrency(approvedTotal)}.`;
+    // Só depois de o CSV ser gerado: apaga do banco exatamente os pedidos deste fechamento.
+    // Se falhar, eles continuam marcados e entram de novo no próximo fechamento.
+    try {
+      await adminRequest('/api/admin/orders/purge', { method: 'POST', body: JSON.stringify({ closedAt: result.closedAt }) });
+      showFeedback(`${summary} Os pedidos foram apagados do banco.${pendingNote}`);
+    } catch (error) {
+      showFeedback(`${summary} Mas não foi possível apagá-los do banco (${error.message}); eles entram de novo no próximo fechamento.${pendingNote}`, true);
+    }
     await refreshOrders();
   } finally {
     button.disabled = false;

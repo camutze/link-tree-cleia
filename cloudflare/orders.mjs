@@ -366,11 +366,15 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
 
   // Fechar caixa: tira do histórico todos os pedidos já decididos e devolve-os para o CSV.
   // Pendentes ficam; nada é apagado do banco.
+  // Fechar caixa em duas etapas, para nada ser apagado sem ter ido para um CSV:
+  // 1) `close` marca todos os pedidos decididos (inclusive de fechamentos cuja limpeza falhou)
+  //    com o mesmo `closed_at` e os devolve para o painel gerar o CSV;
+  // 2) `purge` apaga do banco exatamente os pedidos daquele `closed_at`. Pendentes nunca entram.
   if (url.pathname === '/api/admin/orders/close' && request.method === 'POST') {
     const closedAt = Date.now();
     await env.DB.prepare(
       `UPDATE orders SET closed_at = ?
-       WHERE closed_at IS NULL AND status IN ('approved', 'rejected', 'cancelled')`,
+       WHERE status IN ('approved', 'rejected', 'cancelled')`,
     ).bind(closedAt).run();
     const [closed, pending] = await Promise.all([
       env.DB.prepare(
@@ -386,6 +390,23 @@ export async function handleOrdersAdmin(request, env, url, origin, secret) {
       orders: (closed.results || []).map(orderForAdmin),
       pendingCount: pending?.count || 0,
     }, 200, origin);
+  }
+
+  if (url.pathname === '/api/admin/orders/purge' && request.method === 'POST') {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      body = null;
+    }
+    if (!body || !Number.isSafeInteger(body.closedAt) || body.closedAt <= 0) {
+      return responseJson({ error: 'Informe o fechamento a limpar.' }, 400, origin);
+    }
+    const result = await env.DB.prepare(
+      `DELETE FROM orders
+       WHERE closed_at = ? AND status IN ('approved', 'rejected', 'cancelled')`,
+    ).bind(body.closedAt).run();
+    return responseJson({ deleted: result.meta?.changes || 0 }, 200, origin);
   }
 
   const orderReceiptLinkMatch = url.pathname.match(/^\/api\/admin\/orders\/([a-f0-9-]{36})\/receipt-link$/i);
