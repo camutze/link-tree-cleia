@@ -1,5 +1,7 @@
 // PDF térmico compacto (80 mm) para pedidos aprovados.
-// Gera um PDF 1.4 mínimo com as fontes padrão Helvetica e Courier (logo ASCII), sem dependências externas.
+// Gera um PDF 1.4 mínimo com as fontes padrão Helvetica e Courier (logo ASCII); o QR code da
+// entrega vem da biblioteca qrcode-generator (MIT, sem dependências).
+import qrcode from 'qrcode-generator';
 
 const HELVETICA_WIDTH_UNITS = new Map(Object.entries({
   ' ': 278, '!': 278, '"': 355, '#': 556, $: 556, '%': 889, '&': 667, "'": 191,
@@ -141,6 +143,26 @@ function formatReceiptDate(timestamp) {
  * Recebe a linha de `orders` (snake_case), `unit_name` e `items` já decodificados
  * e devolve os bytes do PDF.
  */
+/**
+ * Link de rota do Google Maps só com o destino: o app parte de onde o celular está no
+ * momento da leitura, então o motoboy pode ler o QR no meio do trajeto.
+ */
+export function deliveryRouteUrl(address) {
+  const url = new URL('https://www.google.com/maps/dir/');
+  url.searchParams.set('api', '1');
+  url.searchParams.set('destination', address);
+  return url.toString();
+}
+
+/** Matriz do QR code (true = módulo escuro). Nível M aguenta papel térmico gasto. */
+export function qrMatrix(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text, 'Byte');
+  qr.make();
+  const count = qr.getModuleCount();
+  return Array.from({ length: count }, (_, row) => Array.from({ length: count }, (_, col) => qr.isDark(row, col)));
+}
+
 export function createOrderReceiptPdf(order) {
   const pageWidth = 226.77; // 80 mm
   const margin = 15;
@@ -193,6 +215,14 @@ export function createOrderReceiptPdf(order) {
   addText(order.customer_name.toUpperCase(), { size: 15, bold: true });
   if (isDelivery) addText(order.delivery_address, { size: 13, bold: true });
   if (order.customer_phone) addText(`Tel.: ${formatReceiptPhone(order.customer_phone)}`, { size: 11, bold: true });
+  if (isDelivery && order.delivery_address) {
+    // QR code da rota, ocupando toda a largura útil; a margem da página é a zona de silêncio.
+    addSpacer(6);
+    addText('APONTE A CÂMERA PARA A ROTA', { size: 9, bold: true, centered: true });
+    addSpacer(12); // zona de silêncio acima do QR
+    lines.push({ qr: qrMatrix(deliveryRouteUrl(order.delivery_address)), height: maxTextWidth });
+    addSpacer(14); // zona de silêncio abaixo do QR
+  }
   addRule(2);
   addRow('Loja', order.unit_name, { bold: true });
   addSpacer(4);
@@ -237,6 +267,25 @@ export function createOrderReceiptPdf(order) {
       content.push(`q 0 g ${margin} ${(y + 1).toFixed(2)} ${maxTextWidth.toFixed(2)} ${barHeight.toFixed(2)} re f Q`);
       const x = (pageWidth - textWidth(line.text, line.size, true)) / 2;
       content.push(`q 1 g ${textOp('F2', line.size, x, y + 1 + (barHeight - line.size * 0.72) / 2, line.text)} Q`);
+      continue;
+    }
+    if (line.qr) {
+      // Um retângulo por sequência de módulos escuros na linha, para o PDF ficar pequeno.
+      const module = maxTextWidth / line.qr.length;
+      const rects = [];
+      line.qr.forEach((row, rowIndex) => {
+        let start = -1;
+        row.forEach((dark, col) => {
+          if (dark && start < 0) start = col;
+          if ((!dark || col === row.length - 1) && start >= 0) {
+            const end = dark ? col + 1 : col;
+            const top = y + line.height - rowIndex * module;
+            rects.push(`${(margin + start * module).toFixed(3)} ${(top - module).toFixed(3)} ${((end - start) * module).toFixed(3)} ${module.toFixed(3)} re`);
+            start = -1;
+          }
+        });
+      });
+      content.push(`q 0 g ${rects.join(' ')} f Q`);
       continue;
     }
     if (line.spacer || !line.text) continue;

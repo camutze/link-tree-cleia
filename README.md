@@ -14,7 +14,7 @@ O painel gerencia lojas, catálogo e disponibilidade. O cardápio é carregado s
 - Telefone é opcional em pedidos imediatos. Agendamento e a obrigatoriedade condicional do telefone ainda não foram implementados.
 - O cliente precisa revisar e enviar a mensagem inicial; o navegador não consegue confirmar o envio.
 - A tela administrativa de pendentes/histórico permite aprovar, rejeitar ou cancelar por ação humana autenticada. Na aprovação de entrega, o painel exige registrar o frete combinado em reais (inclusive R$ 0,00); para retirada não há frete. A confirmação fica preparada para revisão e envio manual, nunca é enviada automaticamente.
-- Pedido aprovado pode gerar um PDF térmico de 80 mm com link assinado válido por 7 dias (sem armazenamento extra). Cancelar o pedido invalida o link.
+- Pedido aprovado pode gerar um PDF térmico de 80 mm com link assinado válido por 7 dias (sem armazenamento extra). Cancelar o pedido invalida o link. Pedidos de entrega trazem um QR code que abre a rota no Google Maps a partir de onde o motoboy estiver.
 - Agendamento e Google Agenda continuam como etapas futuras; pagamento online está fora do escopo por enquanto (veja [TAREFAS.md](./TAREFAS.md)).
 
 **Não configure faturamento nem chaves de Maps.** Enquanto o projeto não estiver em uso real, publicações e migrations remotas não precisam de confirmação (faça backup do D1 antes de migrations); veja o [AGENTS.md](./AGENTS.md).

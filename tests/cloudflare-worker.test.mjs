@@ -1677,6 +1677,32 @@ test('receipt PDF starts with the ASCII logo in Courier and ends with a discreet
   assert.doesNotMatch(delivery, new RegExp(hex('Tel.: ')));
 });
 
+test('delivery receipt has a full-width QR code with a destination-only Maps route', async () => {
+  const { createOrderReceiptPdf, deliveryRouteUrl, qrMatrix } = await import('../cloudflare/order-receipt.mjs');
+  const url = deliveryRouteUrl('Rua XV, 10 - Centro');
+  const parsed = new URL(url);
+  assert.equal(parsed.origin + parsed.pathname, 'https://www.google.com/maps/dir/');
+  assert.equal(parsed.searchParams.get('destination'), 'Rua XV, 10 - Centro');
+  assert.equal(parsed.searchParams.has('origin'), false, 'sem origem: parte de onde o motoboy estiver');
+  const matrix = qrMatrix(url);
+  assert.ok(matrix.length >= 21 && matrix.every((row) => row.length === matrix.length));
+  assert.equal(matrix[0][0], true, 'padrão de posição no canto');
+
+  const base = {
+    id: 'x', unit_name: 'Loja', customer_name: 'Ana', customer_phone: '',
+    created_at: Date.UTC(2026, 11, 12, 12), status_updated_at: Date.UTC(2026, 11, 12, 13),
+    items: [{ quantity: 1, name: 'Bolo', lineTotalCents: 5000 }], notes: '', subtotal_cents: 5000,
+  };
+  const hex = (text) => [...text].map((character) => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase();
+  const delivery = new TextDecoder().decode(createOrderReceiptPdf({
+    ...base, fulfillment: 'delivery', delivery_address: 'Rua XV, 10 - Centro', delivery_fee_cents: 800,
+  }));
+  const pickup = new TextDecoder().decode(createOrderReceiptPdf({ ...base, fulfillment: 'pickup', delivery_address: '' }));
+  assert.ok(delivery.includes(hex('APONTE A C')));
+  assert.match(delivery, /q 0 g (?:[\d.]+ [\d.]+ [\d.]+ [\d.]+ re ){20,}f Q/);
+  assert.ok(!pickup.includes(hex('APONTE A C')));
+});
+
 test('admin can delete a store without orders and gets 409 when orders exist', async () => {
   const originalCaches = globalThis.caches;
   const deletedCacheUrls = [];
