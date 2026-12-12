@@ -37,6 +37,19 @@ class MockDatabase {
         if (query.includes('FROM units')) return { results: database.units };
         if (query.includes('FROM categories')) return { results: database.categories };
         if (query.includes('FROM products')) return { results: database.products };
+        if (query.includes('FROM orders') && query.includes('JOIN units')) {
+          const history = query.includes("orders.status IN ('approved'");
+          return {
+            results: database.orders
+              .filter((order) => history ? order.status !== 'pending' : order.status === 'pending')
+              .sort((left, right) => right.created_at - left.created_at || right.id.localeCompare(left.id))
+              .slice(0, 100)
+              .map((order) => ({
+                ...order,
+                unit_name: database.units.find((unit) => unit.id === order.unit_id)?.name || '',
+              })),
+          };
+        }
         if (query.includes('FROM orders')) return { results: database.orders };
         if (query.includes('FROM admin_settings')) return { results: database.settings };
         return { results: [] };
@@ -47,6 +60,15 @@ class MockDatabase {
         }
         if (query.includes('FROM units WHERE id = ?')) {
           return database.units.find((unit) => unit.id === values[0]) || null;
+        }
+        if (query.includes('FROM orders WHERE id = ?')) {
+          const order = database.orders.find((item) => item.id === values[0]);
+          return order ? {
+            id: order.id,
+            fulfillment: order.fulfillment,
+            status: order.status,
+            subtotal_cents: order.subtotal_cents,
+          } : null;
         }
         if (query.includes('INSERT INTO units')) {
           if (database.units.some((unit) => unit.slug === values[2])) return null;
@@ -113,7 +135,22 @@ class MockDatabase {
             status: 'pending',
             payment_status: 'pending',
             created_at: values[9],
+            status_updated_at: values[10],
           });
+          return { meta: { changes: 1 } };
+        }
+        if (query.startsWith('UPDATE orders SET status =')) {
+          const isApproval = query.includes("status = 'approved'");
+          const isRejection = query.includes("status = 'rejected'");
+          const orderId = isApproval ? values[2] : values[1];
+          const order = database.orders.find((item) => item.id === orderId);
+          const allowed = isApproval || isRejection
+            ? order?.status === 'pending'
+            : ['pending', 'approved'].includes(order?.status);
+          if (!allowed) return { meta: { changes: 0 } };
+          order.status = isApproval ? 'approved' : isRejection ? 'rejected' : 'cancelled';
+          order.status_updated_at = isApproval ? values[1] : values[0];
+          if (isApproval) order.delivery_fee_cents = values[0];
           return { meta: { changes: 1 } };
         }
         if (query.startsWith('DELETE FROM order_rate_limits')) {
@@ -264,6 +301,30 @@ async function login(env, options = {}) {
 async function loginWithCredential(env, options = {}) {
   const credential = await googleIdentityToken(options);
   return googleLoginRequest(env, credential);
+}
+
+function makeOrderRecord({
+  id = crypto.randomUUID(),
+  status = 'pending',
+  fulfillment = 'delivery',
+  createdAt = Date.now(),
+} = {}) {
+  return {
+    id,
+    unit_id: 'store-1',
+    customer_name: 'Cliente',
+    customer_phone: '5541999991234',
+    items: JSON.stringify([{ productId: 'cake-1', name: 'Bolo', quantity: 2, unitPriceCents: 2500, lineTotalCents: 5000 }]),
+    notes: 'Sem cobertura',
+    fulfillment,
+    delivery_address: fulfillment === 'delivery' ? 'Rua das Flores, 123' : '',
+    subtotal_cents: 5000,
+    delivery_fee_cents: null,
+    status,
+    payment_status: 'pending',
+    created_at: createdAt,
+    status_updated_at: createdAt,
+  };
 }
 
 test('public menu responds with categories and products from D1', async () => {
@@ -556,6 +617,110 @@ test('admin endpoints reject requests without a valid session', async () => {
   }), createEnv());
 
   assert.equal(response.status, 401);
+});
+
+test('admin orders list is authenticated and separates pending orders from history', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja' });
+  env.DB.orders.push(
+    makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', createdAt: 100 }),
+    makeOrderRecord({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', status: 'approved', createdAt: 200 }),
+  );
+  const unauthorized = await worker.fetch(new Request('https://api.example.workers.dev/api/admin/orders?view=pending', {
+    headers: { Origin: origin },
+  }), env);
+  assert.equal(unauthorized.status, 401);
+
+  const token = await login(env);
+  const requestOrders = (view) => worker.fetch(new Request(
+    `https://api.example.workers.dev/api/admin/orders?view=${view}`,
+    { headers: { Origin: origin, Authorization: `Bearer ${token}` } },
+  ), env);
+  const pending = await requestOrders('pending');
+  assert.equal(pending.status, 200);
+  const pendingBody = await pending.json();
+  assert.equal(pendingBody.orders.length, 1);
+  assert.equal(pendingBody.orders[0].customerName, 'Cliente');
+  assert.equal(pendingBody.orders[0].unitName, 'Loja');
+  assert.equal(pendingBody.orders[0].items[0].lineTotalCents, 5000);
+
+  const history = await requestOrders('history');
+  assert.equal(history.status, 200);
+  assert.deepEqual((await history.json()).orders.map((order) => order.status), ['approved']);
+  assert.equal((await requestOrders('invalid')).status, 400);
+});
+
+test('admin approval requires a human-specified delivery fee and stores the approved amount', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja' });
+  const deliveryOrder = makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  const pickupOrder = makeOrderRecord({
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    fulfillment: 'pickup',
+  });
+  const freeDeliveryOrder = makeOrderRecord({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' });
+  env.DB.orders.push(deliveryOrder, pickupOrder, freeDeliveryOrder);
+  const token = await login(env);
+  const approve = (id, body) => worker.fetch(new Request(
+    `https://api.example.workers.dev/api/admin/orders/${id}/approve`,
+    {
+      method: 'POST',
+      headers: { Origin: origin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  ), env);
+
+  assert.equal((await approve(deliveryOrder.id, {})).status, 400);
+  const invalidFee = await approve(deliveryOrder.id, { deliveryFeeCents: -1 });
+  assert.equal(invalidFee.status, 400);
+  const unsafeTotal = await approve(deliveryOrder.id, { deliveryFeeCents: Number.MAX_SAFE_INTEGER });
+  assert.equal(unsafeTotal.status, 400);
+  const approved = await approve(deliveryOrder.id, { deliveryFeeCents: 875 });
+  assert.equal(approved.status, 200);
+  assert.equal(deliveryOrder.status, 'approved');
+  assert.equal(deliveryOrder.delivery_fee_cents, 875);
+  assert.ok(deliveryOrder.status_updated_at >= deliveryOrder.created_at);
+  assert.equal((await approve(deliveryOrder.id, { deliveryFeeCents: 875 })).status, 409);
+
+  assert.equal((await approve(pickupOrder.id, { deliveryFeeCents: 0 })).status, 400);
+  assert.equal((await approve(pickupOrder.id, {})).status, 200);
+  assert.equal(pickupOrder.delivery_fee_cents, null);
+  assert.equal((await approve(freeDeliveryOrder.id, { deliveryFeeCents: 0 })).status, 200);
+  assert.equal(freeDeliveryOrder.delivery_fee_cents, 0);
+});
+
+test('admin can reject pending orders and cancel active orders only', async () => {
+  const env = createEnv();
+  env.DB.units.push({ id: 'store-1', name: 'Loja' });
+  const pending = makeOrderRecord({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' });
+  const approved = makeOrderRecord({
+    id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    status: 'approved',
+  });
+  const rejected = makeOrderRecord({
+    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    status: 'rejected',
+  });
+  env.DB.orders.push(pending, approved, rejected);
+  const token = await login(env);
+  const action = (id, name) => worker.fetch(new Request(
+    `https://api.example.workers.dev/api/admin/orders/${id}/${name}`,
+    {
+      method: 'POST',
+      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+    },
+  ), env);
+
+  const rejectedResponse = await action(pending.id, 'reject');
+  assert.equal(rejectedResponse.status, 200);
+  assert.equal(pending.status, 'rejected');
+  assert.equal((await action(pending.id, 'approve')).status, 409);
+
+  const cancelledResponse = await action(approved.id, 'cancel');
+  assert.equal(cancelledResponse.status, 200);
+  assert.equal(approved.status, 'cancelled');
+  assert.equal((await action(rejected.id, 'cancel')).status, 409);
+  assert.equal((await action('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'reject')).status, 404);
 });
 
 test('admin can create stores with unique public slugs', async () => {

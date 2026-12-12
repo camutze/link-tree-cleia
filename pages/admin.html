@@ -58,6 +58,22 @@
         <a href="cardapio.html" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold text-bolaria-olive underline">Ver cardápio público</a>
       </div>
 
+      <section class="mt-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6" aria-labelledby="orders-heading">
+        <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 id="orders-heading" class="font-serif text-2xl font-semibold">Pedidos</h2>
+            <p class="mt-1 text-sm text-bolaria-forest/70">Aprovação, rejeição e cancelamento exigem uma ação manual. Mensagens de confirmação não são enviadas automaticamente.</p>
+            <p class="mt-1 text-xs text-bolaria-forest/60">Até 100 pedidos por lista; os pendentes aparecem do mais antigo para o mais novo.</p>
+          </div>
+          <button id="refresh-orders" type="button" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Atualizar pedidos</button>
+        </div>
+        <div id="order-filters" class="mt-4 flex flex-wrap gap-2" aria-label="Filtrar pedidos">
+          <button type="button" data-order-view="pending" aria-pressed="true" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white">Pendentes</button>
+          <button type="button" data-order-view="history" aria-pressed="false" class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight">Histórico</button>
+        </div>
+        <div id="orders-list" class="mt-4 space-y-3" aria-live="polite"></div>
+      </section>
+
       <section class="mt-6 rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/5 md:p-6">
         <h2 class="font-serif text-2xl font-semibold">Lojas</h2>
         <p class="mt-1 text-sm text-bolaria-forest/70">Crie uma loja e escolha o endereço público. Os produtos continuam compartilhados; os links são próprios de cada loja.</p>
@@ -178,6 +194,6 @@
   </main>
 
   <script src="../script/config.js?v=2"></script>
-  <script src="../script/admin.js?v=11"></script>
+  <script src="../script/admin.js?v=12"></script>
 </body>
 </html>

@@ -515,8 +515,8 @@ async function handleCreateOrder(request, env, origin, url) {
   await env.DB.prepare(
     `INSERT INTO orders (
       id, unit_id, customer_name, customer_phone, items, notes, fulfillment,
-      delivery_address, subtotal_cents, status, payment_status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)`,
+      delivery_address, subtotal_cents, status, payment_status, created_at, status_updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?)`,
   ).bind(
     order.id,
     order.unitId,
@@ -527,6 +527,7 @@ async function handleCreateOrder(request, env, origin, url) {
     order.fulfillment,
     order.deliveryAddress,
     order.subtotalCents,
+    order.createdAt,
     order.createdAt,
   ).run();
   return responseJson(order, 201, origin);
@@ -693,6 +694,12 @@ function validBackupRows(backup) {
       || !['pickup', 'delivery'].includes(order.fulfillment)
       || typeof order.delivery_address !== 'string' || order.delivery_address.length > 500
       || !Number.isSafeInteger(order.subtotal_cents) || order.subtotal_cents < 0
+      || (order.delivery_fee_cents !== undefined && order.delivery_fee_cents !== null
+        && (!Number.isSafeInteger(order.delivery_fee_cents) || order.delivery_fee_cents < 0
+          || order.fulfillment !== 'delivery'
+          || !Number.isSafeInteger(order.subtotal_cents + order.delivery_fee_cents)))
+      || (order.status_updated_at !== undefined
+        && (!Number.isSafeInteger(order.status_updated_at) || order.status_updated_at < 0))
       || !['pending', 'approved', 'rejected', 'cancelled'].includes(order.status)
       || !['pending', 'paid', 'failed', 'refunded'].includes(order.payment_status)
       || !Number.isSafeInteger(order.created_at) || order.created_at < 0) {
@@ -775,7 +782,7 @@ async function replaceBackup(env, backup, stagedImages = new Map()) {
       'INSERT INTO admin_settings (key, value) SELECT json_extract(value, \'$.key\'), json_extract(value, \'$.value\') FROM json_each(?)',
     ).bind(JSON.stringify(settings)),
     env.DB.prepare(
-      'INSERT INTO orders (id, unit_id, customer_name, customer_phone, items, notes, fulfillment, delivery_address, subtotal_cents, status, payment_status, created_at) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.unit_id\'), json_extract(value, \'$.customer_name\'), COALESCE(json_extract(value, \'$.customer_phone\'), \'\'), json_extract(value, \'$.items\'), json_extract(value, \'$.notes\'), json_extract(value, \'$.fulfillment\'), json_extract(value, \'$.delivery_address\'), json_extract(value, \'$.subtotal_cents\'), json_extract(value, \'$.status\'), json_extract(value, \'$.payment_status\'), json_extract(value, \'$.created_at\') FROM json_each(?)',
+      'INSERT INTO orders (id, unit_id, customer_name, customer_phone, items, notes, fulfillment, delivery_address, subtotal_cents, status, payment_status, created_at, delivery_fee_cents, status_updated_at) SELECT json_extract(value, \'$.id\'), json_extract(value, \'$.unit_id\'), json_extract(value, \'$.customer_name\'), COALESCE(json_extract(value, \'$.customer_phone\'), \'\'), json_extract(value, \'$.items\'), json_extract(value, \'$.notes\'), json_extract(value, \'$.fulfillment\'), json_extract(value, \'$.delivery_address\'), json_extract(value, \'$.subtotal_cents\'), json_extract(value, \'$.status\'), json_extract(value, \'$.payment_status\'), json_extract(value, \'$.created_at\'), json_extract(value, \'$.delivery_fee_cents\'), COALESCE(json_extract(value, \'$.status_updated_at\'), json_extract(value, \'$.created_at\')) FROM json_each(?)',
     ).bind(JSON.stringify(orders)),
   ];
   await env.DB.batch(statements);
@@ -943,6 +950,109 @@ async function handleAdmin(request, env, url, origin) {
       'SELECT id, delivery_origin_address FROM units ORDER BY position, name',
     ).all();
     return responseJson({ units: result.results || [] }, 200, origin);
+  }
+
+  if (url.pathname === '/api/admin/orders' && request.method === 'GET') {
+    const view = url.searchParams.get('view') || 'pending';
+    if (!['pending', 'history'].includes(view)) {
+      return responseJson({ error: 'Selecione a lista de pedidos pendentes ou do histórico.' }, 400, origin);
+    }
+    const result = await env.DB.prepare(
+      view === 'pending'
+        ? `SELECT orders.*, units.name AS unit_name
+           FROM orders JOIN units ON units.id = orders.unit_id
+           WHERE orders.status = 'pending'
+           ORDER BY orders.created_at, orders.id LIMIT 100`
+        : `SELECT orders.*, units.name AS unit_name
+           FROM orders JOIN units ON units.id = orders.unit_id
+           WHERE orders.status IN ('approved', 'rejected', 'cancelled')
+           ORDER BY orders.created_at DESC, orders.id DESC LIMIT 100`,
+    ).all();
+    return responseJson({
+      orders: (result.results || []).map((order) => {
+        let items;
+        try {
+          items = JSON.parse(order.items);
+        } catch (error) {
+          console.error('Invalid order items JSON', order.id, error);
+          throw new Error('Não foi possível ler os itens de um pedido.');
+        }
+        if (!Array.isArray(items)) throw new Error('Os itens de um pedido estão inválidos.');
+        return {
+          id: order.id,
+          unitId: order.unit_id,
+          unitName: order.unit_name,
+          customerName: order.customer_name,
+          customerPhone: order.customer_phone,
+          items,
+          notes: order.notes,
+          fulfillment: order.fulfillment,
+          deliveryAddress: order.delivery_address,
+          subtotalCents: order.subtotal_cents,
+          deliveryFeeCents: order.delivery_fee_cents ?? null,
+          status: order.status,
+          paymentStatus: order.payment_status,
+          createdAt: order.created_at,
+          statusUpdatedAt: order.status_updated_at,
+        };
+      }),
+    }, 200, origin);
+  }
+
+  const orderActionMatch = url.pathname.match(/^\/api\/admin\/orders\/([a-f0-9-]{36})\/(approve|reject|cancel)$/i);
+  if (orderActionMatch && request.method === 'POST') {
+    const [, orderId, rawAction] = orderActionMatch;
+    const action = rawAction.toLowerCase();
+    const current = await env.DB.prepare('SELECT id, fulfillment, status, subtotal_cents FROM orders WHERE id = ?')
+      .bind(orderId).first();
+    if (!current) return responseJson({ error: 'Pedido não encontrado.' }, 404, origin);
+
+    const updatedAt = Date.now();
+    let result;
+    if (action === 'approve') {
+      if (current.status !== 'pending') {
+        return responseJson({ error: 'Somente pedidos pendentes podem ser aprovados.' }, 409, origin);
+      }
+      const body = await readJson(request);
+      let deliveryFeeCents = null;
+      if (current.fulfillment === 'delivery') {
+        if (!body || !Number.isSafeInteger(body.deliveryFeeCents) || body.deliveryFeeCents < 0
+          || !Number.isSafeInteger(current.subtotal_cents + body.deliveryFeeCents)) {
+          return responseJson({ error: 'Informe o frete combinado em centavos; use 0 se não houver cobrança.' }, 400, origin);
+        }
+        deliveryFeeCents = body.deliveryFeeCents;
+      } else if (!body || body.deliveryFeeCents !== undefined) {
+        return responseJson({ error: 'Pedidos para retirada não aceitam valor de frete.' }, 400, origin);
+      }
+      result = await env.DB.prepare(
+        `UPDATE orders SET status = 'approved', delivery_fee_cents = ?, status_updated_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      ).bind(deliveryFeeCents, updatedAt, orderId).run();
+    } else if (action === 'reject') {
+      if (current.status !== 'pending') {
+        return responseJson({ error: 'Somente pedidos pendentes podem ser rejeitados.' }, 409, origin);
+      }
+      result = await env.DB.prepare(
+        `UPDATE orders SET status = 'rejected', status_updated_at = ?
+         WHERE id = ? AND status = 'pending'`,
+      ).bind(updatedAt, orderId).run();
+    } else {
+      if (!['pending', 'approved'].includes(current.status)) {
+        return responseJson({ error: 'Somente pedidos pendentes ou aprovados podem ser cancelados.' }, 409, origin);
+      }
+      result = await env.DB.prepare(
+        `UPDATE orders SET status = 'cancelled', status_updated_at = ?
+         WHERE id = ? AND status IN ('pending', 'approved')`,
+      ).bind(updatedAt, orderId).run();
+    }
+    if (!result.meta?.changes) {
+      return responseJson({ error: 'O pedido foi alterado por outra ação. Atualize a lista antes de continuar.' }, 409, origin);
+    }
+    return responseJson({
+      ok: true,
+      status: action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'cancelled',
+      statusUpdatedAt: updatedAt,
+    }, 200, origin);
   }
 
   if (url.pathname === '/api/admin/backup/import/start' && request.method === 'POST') {

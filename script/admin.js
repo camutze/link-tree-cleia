@@ -4,6 +4,8 @@ const adminState = {
   categories: [],
   products: [],
   units: [],
+  orders: [],
+  orderView: 'pending',
   editingProductId: '',
   imageKey: '',
   imageUrl: '',
@@ -222,6 +224,193 @@ async function refreshMenu() {
     };
   });
   applyMenu(menu);
+}
+
+function formatAdminCurrency(cents) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
+}
+
+function orderStatusLabel(status) {
+  return {
+    pending: 'Pendente',
+    approved: 'Aprovado',
+    rejected: 'Rejeitado',
+    cancelled: 'Cancelado',
+  }[status] || 'Status desconhecido';
+}
+
+function buildOrderApprovalMessage(order) {
+  const lines = [
+    `Olá, ${order.customerName}!`,
+    `Seu pedido #${order.id.slice(0, 8)} da ${order.unitName} foi aprovado.`,
+    '',
+    'Resumo do pedido:',
+    ...order.items.map((item) => `${item.quantity} x ${item.name} — ${formatAdminCurrency(item.lineTotalCents)}`),
+    `Subtotal: ${formatAdminCurrency(order.subtotalCents)}`,
+  ];
+  if (order.fulfillment === 'delivery') {
+    lines.push(order.deliveryFeeCents == null
+      ? 'Frete: a combinar com a loja.'
+      : `Frete combinado: ${formatAdminCurrency(order.deliveryFeeCents)}`);
+    if (order.deliveryFeeCents != null) {
+      lines.push(`Total: ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}`);
+    }
+    lines.push(`Endereço de entrega: ${order.deliveryAddress}`);
+  } else {
+    lines.push('Retirada na loja.');
+  }
+  return lines.join('\n');
+}
+
+function renderOrders() {
+  const list = admin$('#orders-list');
+  if (!adminState.orders.length) {
+    list.innerHTML = adminState.orderView === 'pending'
+      ? '<p class="rounded-2xl bg-bolaria-cream p-5 text-center text-sm text-bolaria-forest/70">Não há pedidos pendentes.</p>'
+      : '<p class="rounded-2xl bg-bolaria-cream p-5 text-center text-sm text-bolaria-forest/70">Ainda não há pedidos no histórico.</p>';
+    return;
+  }
+
+  list.innerHTML = adminState.orders.map((order) => {
+    const message = order.status === 'approved' ? buildOrderApprovalMessage(order) : '';
+    const whatsappUrl = order.customerPhone
+      ? `https://wa.me/${encodeURIComponent(order.customerPhone)}?text=${encodeURIComponent(message)}`
+      : '';
+    const itemRows = order.items.map((item) => `
+      <li class="flex justify-between gap-3 text-sm">
+        <span>${item.quantity} × ${escapeAdminHtml(item.name)}</span>
+        <span class="shrink-0">${formatAdminCurrency(item.lineTotalCents)}</span>
+      </li>
+    `).join('');
+    const deliveryFeeField = order.status === 'pending' && order.fulfillment === 'delivery'
+      ? `<label class="block text-xs font-semibold">Frete combinado (R$)
+           <input data-delivery-fee type="number" min="0" step="0.01" inputmode="decimal" required placeholder="Ex.: 8.00" class="mt-1 w-full rounded-lg border border-bolaria-sage/40 bg-white px-3 py-2 text-sm font-normal" />
+         </label>`
+      : '';
+    const decisionButtons = order.status === 'pending'
+      ? `<div class="flex flex-wrap gap-2">
+           <button type="button" data-order-action="approve" data-order-id="${escapeAdminHtml(order.id)}" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white hover:bg-bolaria-oliveDark">Aprovar</button>
+           <button type="button" data-order-action="reject" data-order-id="${escapeAdminHtml(order.id)}" class="rounded-full border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50">Rejeitar</button>
+         </div>`
+      : order.status === 'approved'
+        ? `<button type="button" data-order-action="cancel" data-order-id="${escapeAdminHtml(order.id)}" class="rounded-full border border-red-300 px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50">Cancelar pedido</button>`
+        : '';
+    const approvalMessage = order.status === 'approved'
+      ? `<details class="rounded-xl bg-bolaria-sageLight/60 p-3">
+           <summary class="cursor-pointer text-sm font-semibold">Mensagem de aprovação para WhatsApp</summary>
+           <textarea data-order-message readonly rows="8" aria-label="Mensagem de aprovação para ${escapeAdminHtml(order.customerName)}" class="mt-3 w-full rounded-lg border border-bolaria-sage/30 bg-white p-3 text-sm">${escapeAdminHtml(message)}</textarea>
+           <div class="mt-2 flex flex-wrap items-center gap-2">
+             <button type="button" data-copy-order-message class="rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-white">Copiar mensagem</button>
+             ${whatsappUrl ? `<a href="${escapeAdminHtml(whatsappUrl)}" target="_blank" rel="noopener noreferrer" class="rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white hover:bg-bolaria-oliveDark">Revisar no WhatsApp</a>` : '<span class="text-xs text-bolaria-forest/70">O cliente não informou telefone; copie a mensagem para enviá-la por outro meio.</span>'}
+           </div>
+           <p class="mt-2 text-xs text-bolaria-forest/70">A mensagem abre como rascunho. Revise e envie manualmente; nada é enviado automaticamente.</p>
+         </details>`
+      : '';
+    const delivery = order.fulfillment === 'delivery'
+      ? `<p><span class="font-semibold">Entrega:</span> ${escapeAdminHtml(order.deliveryAddress)}</p>`
+      : '<p><span class="font-semibold">Modalidade:</span> Retirada</p>';
+    const fee = order.fulfillment === 'delivery' && order.deliveryFeeCents != null
+      ? `<p><span class="font-semibold">Frete combinado:</span> ${formatAdminCurrency(order.deliveryFeeCents)}</p>`
+      : '';
+    const total = order.fulfillment === 'delivery' && order.deliveryFeeCents != null
+      ? `<p><span class="font-semibold">Total:</span> ${formatAdminCurrency(order.subtotalCents + order.deliveryFeeCents)}</p>`
+      : '';
+    return `
+      <article data-order-row="${escapeAdminHtml(order.id)}" class="rounded-2xl border border-bolaria-sage/25 p-4 md:p-5">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 class="font-semibold">${escapeAdminHtml(order.customerName)} <span class="font-normal text-bolaria-forest/60">· ${escapeAdminHtml(order.unitName)}</span></h3>
+            <p class="mt-1 text-xs text-bolaria-forest/65">Pedido #${escapeAdminHtml(order.id.slice(0, 8))} · ${new Date(order.createdAt).toLocaleString('pt-BR')}</p>
+          </div>
+          <span class="rounded-full bg-bolaria-sageLight px-3 py-1 text-xs font-semibold">${orderStatusLabel(order.status)}</span>
+        </div>
+        <div class="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(220px,.7fr)]">
+          <div class="space-y-2">
+            <ul class="space-y-1">${itemRows}</ul>
+            <p><span class="font-semibold">Subtotal:</span> ${formatAdminCurrency(order.subtotalCents)}</p>
+            ${fee}${total}${delivery}
+            <p><span class="font-semibold">WhatsApp:</span> ${order.customerPhone ? escapeAdminHtml(order.customerPhone) : 'não informado'}</p>
+            ${order.notes ? `<p><span class="font-semibold">Observações:</span> ${escapeAdminHtml(order.notes)}</p>` : ''}
+            <p class="text-xs text-bolaria-forest/60">Status atualizado em ${new Date(order.statusUpdatedAt).toLocaleString('pt-BR')}</p>
+          </div>
+          ${order.status === 'pending'
+            ? `<div class="space-y-3">${deliveryFeeField}${decisionButtons}</div>`
+            : decisionButtons ? `<div class="flex items-start">${decisionButtons}</div>` : ''}
+        </div>
+        ${approvalMessage ? `<div class="mt-4">${approvalMessage}</div>` : ''}
+      </article>
+    `;
+  }).join('');
+}
+
+async function refreshOrders(view = adminState.orderView) {
+  const result = await adminRequest(`/api/admin/orders?view=${encodeURIComponent(view)}`);
+  if (!Array.isArray(result.orders)) throw new Error('O servidor retornou uma lista de pedidos inválida.');
+  adminState.orderView = view;
+  adminState.orders = result.orders;
+  for (const button of admin$('#order-filters').querySelectorAll('[data-order-view]')) {
+    const selected = button.dataset.orderView === view;
+    button.setAttribute('aria-pressed', String(selected));
+    button.className = selected
+      ? 'rounded-full bg-bolaria-olive px-4 py-2 text-sm font-semibold text-white'
+      : 'rounded-full border border-bolaria-sage px-4 py-2 text-sm font-semibold hover:bg-bolaria-sageLight';
+  }
+  renderOrders();
+}
+
+async function performOrderAction(button) {
+  const orderId = button.dataset.orderId;
+  const action = button.dataset.orderAction;
+  const order = adminState.orders.find((item) => item.id === orderId);
+  if (!order) throw new Error('Atualize a lista antes de alterar este pedido.');
+
+  let body = {};
+  if (action === 'approve') {
+    if (order.fulfillment === 'delivery') {
+      const rawFee = button.closest('[data-order-row]').querySelector('[data-delivery-fee]').value.trim();
+      const amount = Number(rawFee);
+      if (!/^\d+(?:\.\d{1,2})?$/.test(rawFee)
+        || !Number.isFinite(amount) || !Number.isSafeInteger(Math.round(amount * 100))) {
+        throw new Error('Informe um valor válido para o frete combinado, incluindo 0 se não houver cobrança.');
+      }
+      body.deliveryFeeCents = Math.round(amount * 100);
+    }
+    const feeConfirmation = order.fulfillment === 'delivery'
+      ? ` O frete combinado será ${formatAdminCurrency(body.deliveryFeeCents)}.`
+      : '';
+    if (!window.confirm(`Aprovar este pedido?${feeConfirmation}`)) return;
+  } else if (action === 'reject') {
+    if (!window.confirm('Rejeitar este pedido? Essa decisão não poderá ser desfeita.')) return;
+  } else if (action === 'cancel') {
+    if (!window.confirm('Cancelar este pedido aprovado? Essa decisão não poderá ser desfeita.')) return;
+  } else {
+    throw new Error('Ação de pedido desconhecida.');
+  }
+
+  button.disabled = true;
+  try {
+    await adminRequest(`/api/admin/orders/${encodeURIComponent(orderId)}/${action}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (action === 'approve') {
+      showFeedback('Pedido aprovado. A mensagem está no histórico para revisão e envio manual.');
+      try {
+        await refreshOrders('history');
+      } catch (error) {
+        showFeedback(`Pedido aprovado, mas não foi possível atualizar o histórico: ${error.message}`, true);
+      }
+    } else {
+      showFeedback(action === 'reject' ? 'Pedido rejeitado.' : 'Pedido cancelado.');
+      try {
+        await refreshOrders();
+      } catch (error) {
+        showFeedback(`A ação foi salva, mas não foi possível atualizar a lista: ${error.message}`, true);
+      }
+    }
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function resetProductForm() {
@@ -559,6 +748,7 @@ async function handleGoogleCredential(credential) {
   setAuthenticated(true);
   showFeedback(`Acesso autorizado para ${result.email}.`);
   await refreshMenu();
+  await refreshOrders();
 }
 
 async function initializeGoogleSignIn() {
@@ -664,6 +854,37 @@ document.addEventListener('DOMContentLoaded', async () => {
       else row.parentElement.insertBefore(sibling, row);
     }
   });
+  admin$('#order-filters').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-order-view]');
+    if (!button) return;
+    refreshOrders(button.dataset.orderView).catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#refresh-orders').addEventListener('click', () => {
+    refreshOrders().catch((error) => showFeedback(error.message, true));
+  });
+  admin$('#orders-list').addEventListener('click', async (event) => {
+    const actionButton = event.target.closest('[data-order-action]');
+    if (actionButton) {
+      try {
+        await performOrderAction(actionButton);
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+      return;
+    }
+
+    const copyButton = event.target.closest('[data-copy-order-message]');
+    if (copyButton) {
+      try {
+        const message = copyButton.closest('[data-order-row]').querySelector('[data-order-message]').value;
+        if (!navigator.clipboard?.writeText) throw new Error('A cópia não está disponível neste navegador.');
+        await navigator.clipboard.writeText(message);
+        showFeedback('Mensagem copiada. Revise e envie manualmente pelo WhatsApp.');
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
+    }
+  });
   admin$('#logout').addEventListener('click', () => {
     sessionStorage.removeItem('labolaria-admin-token');
     adminState.token = '';
@@ -723,6 +944,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       await adminRequest('/api/admin/session');
       setAuthenticated(true);
       await refreshMenu();
+      try {
+        await refreshOrders();
+      } catch (error) {
+        showFeedback(error.message, true);
+      }
     } catch (error) {
       sessionStorage.removeItem('labolaria-admin-token');
       adminState.token = '';

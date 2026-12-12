@@ -90,6 +90,69 @@ test('admin page exposes only Google sign-in and no password recovery form', () 
   assert.match(script, /deliveryOriginAddress/);
 });
 
+test('admin panel exposes pending orders, history, and manual human decisions', () => {
+  const html = readFileSync(new URL('../pages/admin.html', import.meta.url), 'utf8');
+  const script = readFileSync(new URL('../script/admin.js', import.meta.url), 'utf8');
+
+  assert.match(html, /id="orders-heading"[^>]*>Pedidos/);
+  assert.match(html, /data-order-view="pending"/);
+  assert.match(html, /data-order-view="history"/);
+  assert.match(html, /id="orders-list"/);
+  assert.match(html, /script\/admin\.js\?v=12/);
+  assert.match(script, /\/api\/admin\/orders/);
+  assert.match(script, /data-delivery-fee/);
+  assert.match(script, /Revise e envie manualmente/);
+});
+
+test('approval records the manually agreed delivery fee and prepares a customer message', async () => {
+  const context = loadScript('../script/admin.js', {
+    window: { confirm: (message) => { context.confirmation = message; return true; } },
+  });
+  const order = {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    customerName: 'Cliente',
+    unitName: 'Loja',
+    customerPhone: '5541999991234',
+    items: [{ quantity: 2, name: 'Bolo', lineTotalCents: 5000 }],
+    fulfillment: 'delivery',
+    deliveryAddress: 'Rua das Flores, 123',
+    subtotalCents: 5000,
+    deliveryFeeCents: 875,
+  };
+  const message = context.buildOrderApprovalMessage(order);
+  assert.match(message, /Frete combinado: R\$\s*8,75/);
+  assert.match(message, /Total: R\$\s*58,75/);
+  assert.match(message, /Endereço de entrega: Rua das Flores, 123/);
+
+  vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
+  const requests = [];
+  context.adminRequest = async (...args) => { requests.push(args); };
+  context.refreshOrders = async (view) => { context.refreshedView = view; };
+  context.showFeedback = (text) => { context.feedback = text; };
+  const button = {
+    dataset: { orderId: order.id, orderAction: 'approve' },
+    closest: () => ({ querySelector: () => ({ value: '8.75' }) }),
+    disabled: false,
+  };
+  await context.performOrderAction(button);
+
+  assert.match(context.confirmation, /frete combinado será R\$\s*8,75/);
+  assert.equal(requests[0][0], `/api/admin/orders/${order.id}/approve`);
+  assert.deepEqual(JSON.parse(requests[0][1].body), { deliveryFeeCents: 875 });
+  assert.equal(context.refreshedView, 'history');
+  assert.match(context.feedback, /mensagem está no histórico/);
+  assert.equal(button.disabled, false);
+
+  vm.runInContext(`adminState.orders = [${JSON.stringify({ ...order, status: 'pending' })}]`, context);
+  const invalidButton = {
+    dataset: { orderId: order.id, orderAction: 'approve' },
+    closest: () => ({ querySelector: () => ({ value: '8.755' }) }),
+    disabled: false,
+  };
+  await assert.rejects(context.performOrderAction(invalidButton), /valor válido para o frete/);
+  assert.equal(requests.length, 1);
+});
+
 test('cardapio requires an address for delivery, keeps phone optional and explains manual freight', () => {
   const html = readFileSync(new URL('../pages/cardapio.html', import.meta.url), 'utf8');
   const script = readFileSync(new URL('../script/cardapio.js', import.meta.url), 'utf8');

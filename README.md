@@ -6,15 +6,17 @@ Cada loja é criada no painel e acessada pelo slug escolhido (`/<slug>`). A raiz
 
 O painel gerencia lojas, catálogo e disponibilidade. O cardápio inclui busca, filtros, fotos, sacola e subtotal. Botões públicos sem URL ficam ocultos.
 
-## Pedidos e entrega — implementação local, ainda não publicada
+## Pedidos e entrega
 
 - O cliente escolhe retirada ou entrega. Para entrega, informa o endereço em texto livre; a loja cadastra manualmente a origem no painel.
-- O pedido é salvo como pendente e o subtotal é recalculado no Worker. A mensagem para WhatsApp inclui endereço, frete “a combinar” e link de rota de carro no Google Maps.
+- O pedido é salvo como pendente e o subtotal é recalculado no Worker. A mensagem inicial para WhatsApp inclui endereço, frete “a combinar” e link de rota de carro no Google Maps.
 - A referência de 7 km é apenas orientação para conferência humana: não há cálculo de distância nem rejeição automática. Maps URLs não precisam de API key.
 - Telefone é opcional em pedidos imediatos. Agendamento e a obrigatoriedade condicional do telefone ainda não foram implementados.
-- O navegador não consegue confirmar que a mensagem foi enviada. Aprovação/rejeição humana no painel, PDF térmico, pagamento e Google Agenda são etapas futuras.
+- O cliente precisa revisar e enviar a mensagem inicial; o navegador não consegue confirmar o envio.
+- A tela administrativa de pendentes/histórico permite aprovar, rejeitar ou cancelar por ação humana autenticada. Na aprovação de entrega, o painel exige registrar o frete combinado em reais (inclusive R$ 0,00); para retirada não há frete. A confirmação fica preparada para revisão e envio manual, nunca é enviada automaticamente.
+- PDF térmico, agendamento, pagamento e Google Agenda continuam como etapas futuras.
 
-**Não configure faturamento nem chaves de Maps.** A migration `0009_orders_and_delivery.sql` está pronta e foi validada localmente, mas ainda não foi aplicada ao D1 remoto. Não a aplique nem publique o Worker sem confirmar o banco e a publicação.
+**Não configure faturamento nem chaves de Maps.** As migrations `0009_orders_and_delivery.sql` e `0010_order_decisions.sql` foram aplicadas ao D1 remoto; o fluxo público e o painel administrativo de pedidos estão publicados. Novas migrations remotas e publicações exigem confirmação explícita do banco e do impacto.
 
 ## Painel, login e segurança
 
@@ -24,7 +26,7 @@ Configure `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` em `[vars]` no `wrangler.tom
 
 ## Banco, fotos e backups
 
-D1 contém catálogo, lojas, configurações e, após a migration 0009, pedidos; R2 guarda fotos. As migrations 0001–0008 já estão aplicadas no banco remoto: não as reaplique. A 0007 é legado e suas tabelas devem permanecer.
+D1 contém catálogo, lojas, configurações e pedidos; R2 guarda fotos. As migrations 0001–0010 estão aplicadas no banco remoto. A 0007 é legado e suas tabelas devem permanecer.
 
 O painel converte fotos JPG/PNG/WebP de até 5 MB para WebP antes do envio; o Worker armazena somente WebP. O ZIP de backup inclui `backup.json` e imagens, com limite de 150 MB (JSON até 20 MB). Importar substitui os dados cobertos e restaura fotos; ZIPs são enviados em partes de 25 MB, removidas ao concluir/cancelar ou após 24 horas. Backups incluem dados pessoais de pedidos; mantenha-os protegidos. JSONs antigos sem imagens continuam aceitos.
 

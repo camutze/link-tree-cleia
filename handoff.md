@@ -1,25 +1,31 @@
-# Handoff · 11/12/2026
+# Handoff · 12/12/2026
 
-## Concluído nesta sessão
+## Produção
 
-O fluxo local de pedidos foi adaptado para não depender de APIs pagas do Google Maps:
+- Worker `link-tree-cleia` publicado em `https://cleia.camutze.com`.
+- Migrations 0001–0010 aplicadas ao D1 remoto. O fluxo público e o painel administrativo de pedidos estão publicados.
+- Não crie lojas de teste em produção. Não aplique migrations nem publique sem autorização explícita.
 
-- Origem da loja configurada manualmente no painel; endereço de entrega digitado pelo cliente.
-- Endereço exigido somente para entrega; telefone opcional em pedidos imediatos.
-- Worker valida e salva o pedido pendente, recalcula o subtotal e gera link de rota de carro no Google Maps.
-- Mensagem WhatsApp informa frete “a combinar” e pede conferência humana para rotas acima de 7 km. Não mede distância nem rejeita pedidos automaticamente.
-- Revisados migration 0009, backup/importação, versões dos scripts e documentação.
+## Implementado e publicado nesta etapa
 
-Validação local: `npm test` (44 testes), `node --check`, migrations 0001–0009 em SQLite em memória e `git diff --check` passaram.
+- Lista autenticada limitada a 100 pedidos por vez; pendentes aparecem do mais antigo para o mais novo e o histórico do mais recente para o mais antigo.
+- Aprovação, rejeição e cancelamento com confirmação humana, transições atômicas e sem reabrir pedidos encerrados.
+- Aprovação de entrega exige registrar o frete combinado; R$ 0,00 é válido. Pedidos para retirada não aceitam frete.
+- A mensagem de aprovação fica pronta no histórico para copiar ou revisar no WhatsApp. Nada é enviado automaticamente; o telefone do cliente continua opcional.
+- Migration `0010_order_decisions.sql` persiste frete e horário da última mudança de status. Importação de backups antigos preenche esse horário com a criação do pedido.
 
-## Não feito
+## Validação
 
-- Migration 0009 não foi aplicada ao D1 remoto e o Worker não foi publicado. Aguardar confirmação explícita do usuário antes de executar qualquer um.
-- Sem faturamento/chaves pagas de Maps. O atendimento administrativo de pedidos pendentes, aprovação humana no painel, PDF térmico, agendamento, pagamento e Google Agenda ainda são etapas futuras.
-- Nenhuma mensagem do WhatsApp é enviada automaticamente; o cliente deve revisar e enviar a mensagem preparada.
+- `npm test`: 49 testes passaram.
+- `node --check cloudflare/worker.mjs` e `node --check script/admin.js` passaram.
+- Migrations 0001–0010 aplicadas em SQLite em memória.
+- Migration 0010 aplicada e Worker/painel publicados.
 
-## Próximo passo
+## Próximas etapas
 
-Após confirmação, revisar conta/banco alvo, aplicar somente a migration 0009 e publicar/verificar o Worker. Em seguida, implementar a aba de pedidos pendentes e as ações autenticadas de aprovação/rejeição; consultar [AGENTS.md](./AGENTS.md) e [README.md](./README.md).
+1. Gerar PDF térmico compacto de 80 mm para pedido aprovado, com link protegido que expira em 7 dias.
+2. Definir regras de agendamento; telefone obrigatório nesse fluxo. Pagamento não aprova pedidos automaticamente.
+3. Google Agenda apenas para pedidos agendados e aprovados manualmente; exige OAuth separado e refresh token protegido.
+4. Domínio próprio permanece bloqueado até a compra do domínio.
 
-Arquivos principais: [cloudflare/worker.mjs](./cloudflare/worker.mjs), [cloudflare/migrations/0009_orders_and_delivery.sql](./cloudflare/migrations/0009_orders_and_delivery.sql), [script/cardapio.js](./script/cardapio.js), [script/admin.js](./script/admin.js).
+Arquivos principais: [cloudflare/worker.mjs](./cloudflare/worker.mjs), [cloudflare/migrations/0010_order_decisions.sql](./cloudflare/migrations/0010_order_decisions.sql), [pages/admin.html](./pages/admin.html), [script/admin.js](./script/admin.js), [tests/cloudflare-worker.test.mjs](./tests/cloudflare-worker.test.mjs), [tests/admin-ui.test.mjs](./tests/admin-ui.test.mjs).
