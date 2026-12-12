@@ -25,7 +25,7 @@ Leia este arquivo e o [README.md](./README.md) antes de alterar o projeto. Respo
 ## Produção — última verificação em 2026-12-12
 
 - Worker `link-tree-cleia`; `https://cleia.camutze.com`; D1 e R2 `la-bolaria-cardapio` (IDs e bindings em [wrangler.toml](./wrangler.toml)).
-- Migrations 0001–0010 estão aplicadas (0011 pendente, ver Etapa B2); o fluxo público e o painel administrativo de pedidos estão publicados. Não as reaplique. Migration 0007 é legado; mantenha suas tabelas.
+- Migrations 0001–0011 estão aplicadas; o fluxo público e o painel administrativo de pedidos estão publicados. Não as reaplique. Migration 0007 é legado; mantenha suas tabelas.
 - A conta Google administradora está vinculada; variáveis `GOOGLE_CLIENT_ID` e `ADMIN_GOOGLE_EMAIL` estão no `[vars]` de `wrangler.toml`; `SESSION_SECRET` é secret e continua necessário.
 - Não crie lojas de teste em produção. Crie lojas pelo painel somente quando solicitado.
 
@@ -74,15 +74,15 @@ Regra de cada etapa: decisões de produto confirmadas → testes (`npm test`) �
 - [ ] Imprimir um PDF real na impressora térmica de 80 mm e ajustar margens/fonte se necessário.
 - [ ] Cadastrar foto em todos os produtos; revisar ícones e cores das categorias (agora são o visual de quem não tem foto).
 
-### Etapa B2 — Tamanhos no cardápio (código pronto; aguardando migration 0011 + deploy)
+### Etapa B2 — Tamanhos no cardápio (publicado em 12/12/2026)
 
-O catálogo oficial foi primeiro cadastrado como um produto por tamanho; a Cleia quer **um produto com opções de tamanho escolhidas ao adicionar**. Backup do D1 antes da primeira carga: `~/backups-la-bolaria/d1-antes-cardapio-2026-12-12.sql` (máquina do desenvolvedor).
+O catálogo oficial foi primeiro cadastrado como um produto por tamanho; a Cleia quer **um produto com opções de tamanho escolhidas ao adicionar**. Backups do D1 (máquina do desenvolvedor): `~/backups-la-bolaria/d1-antes-cardapio-2026-12-12.sql` e `d1-antes-tamanhos-2026-12-12.sql`.
 
 - [x] Migration `0011_product_variants.sql`: tabela `product_variants` (nome, preço, disponibilidade, posição; `UNIQUE(product_id, name)`, `ON DELETE CASCADE`). Com tamanhos, `products.price_cents` guarda o menor preço (“a partir de”).
 - [x] Worker: `/api/menu` expõe `tamanhos`; criar/editar produto aceita até 10 tamanhos e preserva ids existentes; pedido exige `variantId` válido e disponível e cobra o preço do tamanho (nome do item: “Produto · Tamanho”); backup ZIP exporta/valida/restaura `product_variants` (backups antigos continuam aceitos).
 - [x] Painel: editor de tamanhos no formulário (atalho Baby/Médio/Grande); lista mostra “N tamanhos · a partir de”.
 - [x] Cardápio: seletor de tamanho no card; sacola por produto+tamanho; tamanhos indisponíveis aparecem desabilitados.
-- [ ] Aplicar 0011 no D1 remoto, publicar e substituir o catálogo por 116 produtos/165 tamanhos (script gerado a partir da lista oficial; combinações “-” omitidas).
+- [x] Aplicar 0011 no D1 remoto, publicar e substituir o catálogo por 116 produtos/165 tamanhos (script gerado a partir da lista oficial; combinações “-” omitidas).
 - [ ] Extras do cardápio impresso (café, copo, sacola, vela) ficaram fora por não terem preço; cadastrar quando houver valores.
 
 ### Etapa C — Dívida técnica (média, sem mudança de comportamento)
